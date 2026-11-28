@@ -2,11 +2,6 @@ name: Release Build (x86_64-linux-gnu)
 
 on:
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Tag to build from (select this tag as the Run workflow ref too)'
-        required: true
-        default: 'v1.0.0-beta'
 
 permissions:
   contents: write
@@ -18,10 +13,8 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: Checkout tag
+      - name: Checkout selected ref
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.tag }}
 
       - name: Purge any stale cache / previous build output
         run: |
@@ -54,15 +47,6 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Commit regenerated Cargo.lock back to the tag
-        if: steps.lock.outputs.changed == 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add Cargo.lock
-          git commit -m "ci: regenerate Cargo.lock for release build [skip ci]"
-          git push origin HEAD:refs/tags/${{ github.event.inputs.tag }} --force
-
       - name: Build fm_app release binary (now-validated lockfile)
         run: cargo build --release --locked --target x86_64-unknown-linux-gnu -p fm_app
 
@@ -92,11 +76,11 @@ jobs:
             [ -z "$BIN_NAME" ] && continue
             cp "../target/x86_64-unknown-linux-gnu/release/${BIN_NAME}" .
           done <<< "${{ steps.bins.outputs.names }}"
-          zip "fm_app-${{ github.event.inputs.tag }}-x86_64-linux-gnu.zip" $(echo "${{ steps.bins.outputs.names }}" | tr '\n' ' ')
+          zip "fm_app-${{ github.ref_name }}-x86_64-linux-gnu.zip" $(echo "${{ steps.bins.outputs.names }}" | tr '\n' ' ')
 
       - name: Upload zipped binary as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fm_app-${{ github.event.inputs.tag }}-x86_64-linux-gnu
+          name: fm_app-${{ github.ref_name }}-x86_64-linux-gnu
           path: dist/*.zip
           retention-days: 30
