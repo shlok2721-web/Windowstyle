@@ -308,6 +308,12 @@ impl App {
             Command::OpenTerminal => {
                 spawn_reaped(Proc::new("x-terminal-emulator").current_dir(&here));
             }
+            Command::Close => {
+                // This demo is a single window, so its own custom close button (`shell.rs`
+                // no longer closes the viewport for every host automatically -- see its
+                // comment) can simply close it directly.
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             Command::Compress => {
                 for p in &targets {
                     let _ = Proc::new("zip")

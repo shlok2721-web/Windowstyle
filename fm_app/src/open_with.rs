@@ -403,7 +403,15 @@ fn terminal_candidates() -> Vec<(String, &'static str)> {
     v
 }
 
-fn spawn_detached(mut cmd: Proc, dir: &Path) -> bool {
+/// Spawn `cmd` fully detached from this process: its own process group (so it is never the
+/// target of a job-control signal sent to ours, and never shares our controlling terminal),
+/// null stdio (so it never blocks on or fights over our streams) and `dir` as its working
+/// directory. Used for everything the user expects to keep running after Windowstyle exits:
+/// "Open with" launches, "Run"/"Run in terminal", the fallback text editor and the terminal
+/// emulator. A detached `Child` is still reaped (not left as a zombie) by a short-lived thread
+/// that only waits on it; that thread outliving this process is fine; it holds nothing the
+/// child needs.
+pub(crate) fn spawn_detached(mut cmd: Proc, dir: &Path) -> bool {
     use std::os::unix::process::CommandExt;
     cmd.current_dir(dir)
         .stdin(Stdio::null())

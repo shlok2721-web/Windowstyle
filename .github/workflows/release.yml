@@ -68,19 +68,20 @@ jobs:
       - name: List release directory (debug aid if a path is ever wrong again)
         run: ls -la target/x86_64-unknown-linux-gnu/release/
 
-      - name: Package binary/binaries into zip
+      - name: Package binary/binaries into tar.xz
         run: |
-          mkdir -p dist
-          cd dist
+          mkdir -p dist package
+
           while IFS= read -r BIN_NAME; do
             [ -z "$BIN_NAME" ] && continue
-            cp "../target/x86_64-unknown-linux-gnu/release/${BIN_NAME}" .
+            cp "target/x86_64-unknown-linux-gnu/release/${BIN_NAME}" package/
           done <<< "${{ steps.bins.outputs.names }}"
-          zip "fm_app-${{ github.ref_name }}-x86_64-linux-gnu.zip" $(echo "${{ steps.bins.outputs.names }}" | tr '\n' ' ')
 
-      - name: Upload zipped binary as workflow artifact
+          tar -cJf "dist/fm_app-${{ github.ref_name }}-x86_64-linux-gnu.tar.xz" -C package .
+
+      - name: Upload compressed binary as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: fm_app-${{ github.ref_name }}-x86_64-linux-gnu
-          path: dist/*.zip
+          path: dist/*.tar.xz
           retention-days: 30

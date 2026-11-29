@@ -199,18 +199,16 @@ impl Explorer {
         }
 
         // ---- window-level commands -------------------------------------------------------------------
-        let mut events = state.take_events();
-        events.retain(|e| match e {
-            Event::Command {
-                cmd: Command::Close,
-                ..
-            } => {
-                ctx.send_viewport_cmd(ViewportCommand::Close);
-                false
-            }
-            _ => true,
-        });
-        events
+        // `Command::Close` (this app's own custom title-bar close button) used to be handled
+        // right here, by unconditionally sending `ViewportCommand::Close` to whichever
+        // viewport is currently showing. That is wrong for a host that keeps more than one
+        // window open: it tore down the OS window (and, for the root window of such a host,
+        // the whole process) immediately, bypassing any "hide instead of close while other
+        // windows are open" logic the host might apply to its own native close button. Only
+        // the host knows whether this is its only window, so `Command::Close` is now just
+        // forwarded like any other command for the host's own `handle` to act on (see
+        // `fm_app`'s `Command::Close` arm, and `egui_explorer`'s own demo example).
+        state.take_events()
     }
 }
 
@@ -712,7 +710,18 @@ fn title_bar(ui: &mut Ui, state: &mut ExplorerState, opts: &ExplorerOptions) {
             )
         };
         if caption_button(ui, r(1.0), "cap_close", Cap::Close) {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+            // Not `ctx.send_viewport_cmd(ViewportCommand::Close)`: that would tear down this
+            // OS window (and, for a host's root window, its whole process) unconditionally,
+            // the same way the OS/window-manager decoration's own close button would -- except
+            // without ever passing through that decoration's close-requested input, which is
+            // exactly the hook a host uses to hide a root window instead of closing it while
+            // other windows are still open (see `fm_app`'s `ui_root`). Routing this through the
+            // ordinary command/event path instead lets the host apply the same "is this the
+            // only window?" decision to both close buttons alike.
+            state.emit(Event::Command {
+                cmd: Command::Close,
+                targets: Vec::new(),
+            });
         }
         let kind = if maximized {
             Cap::Restore

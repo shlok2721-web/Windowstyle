@@ -654,6 +654,13 @@ struct AppCore {
     anchor_child: Option<egui::ViewportId>,
     /// The program is really shutting down (SIGTERM, logout, last window gone).
     quitting: bool,
+    /// Set by `Command::Close` (this app's own custom title-bar close button, as opposed to
+    /// the OS/window-manager decoration) for whichever window is currently swapped in when
+    /// `handle` runs. Read and reset immediately after that window's own `window_frame` call,
+    /// in `ui_root` for the root window and in `register_child_window` for a child, so a
+    /// click on the custom button is treated exactly like that window's native close request
+    /// instead of unconditionally tearing down the whole process (see `handle`).
+    close_requested: bool,
     /// `(location, view)` for the folder currently on screen, as last applied or saved.
     /// Compared every frame against the live view/sort/group so a manual change made while
     /// browsing a real folder is written to `settings.per_folder` for that folder only.
@@ -986,6 +993,7 @@ impl AppCore {
             root_hidden: false,
             anchor_child: None,
             quitting: false,
+            close_requested: false,
             folder_view_active,
         };
         let hooks = app.lifecycle.status();
@@ -2180,6 +2188,52 @@ impl AppCore {
         self.clipboard.clone()
     }
 
+    /// Fallback for `Command::Paste` when `clipboard_paths` found neither files nor a
+    /// pasteable path list: if the system clipboard holds plain text, write that text into a
+    /// new file in `dest`, named and extended by what the text looks like — a unified/git
+    /// diff gets `.patch`, Markdown-formatted notes get `.md`, a shell or Python script gets
+    /// `.sh`/`.py`, anything else gets `.txt` — mirroring `Command::NewTextFile`. Returns
+    /// whether paste was handled this way (even on a write error, so the caller does not also
+    /// report "Nothing to paste.").
+    fn paste_clipboard_text_as_file(&mut self, dest: &Path) -> bool {
+        if self.sys_clipboard.is_none() {
+            self.sys_clipboard = arboard::Clipboard::new().ok();
+        }
+        let Some(text) = self.sys_clipboard.as_mut().and_then(|c| c.get_text().ok()) else {
+            return false;
+        };
+        if text.trim().is_empty() {
+            return false;
+        }
+        let (stem, ext) = guess_pasted_text_kind(&text);
+        let new_path = unique(&dest.join(format!("{stem}.{ext}")));
+        // Exclusive creation, as `Command::NewTextFile` does: closes the race between
+        // choosing a free name and writing the content.
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&new_path)
+        {
+            Ok(mut file) => {
+                use std::io::Write;
+                if let Err(error) = file.write_all(text.as_bytes()) {
+                    let _ = fs::remove_file(&new_path);
+                    self.status = format!("Create file failed: {error}");
+                    return true;
+                }
+                self.record_undo(UndoAction::Trash(new_path.clone()));
+                self.reload();
+                self.begin_rename(new_path);
+                self.status = format!("Created \"{stem}.{ext}\" from the clipboard text.");
+                true
+            }
+            Err(error) => {
+                self.status = format!("Create file failed: {error}");
+                true
+            }
+        }
+    }
+
     /// Put plain text on the system clipboard (copy path / name / URL). The persistent arboard
     /// handle is used first, because it is the same one that already works for file copies and
     /// it keeps serving the selection afterwards (X11 / Wayland data-control). `ctx.copy_text`
@@ -3273,7 +3327,7 @@ impl AppCore {
             Command::Paste => {
                 if let Some((paths, cut)) = self.clipboard_paths() {
                     self.start_transfer(paths, here.to_path_buf(), cut, true);
-                } else {
+                } else if !self.paste_clipboard_text_as_file(&here) {
                     self.status = "Nothing to paste.".into();
                 }
             }
@@ -3528,7 +3582,9 @@ impl AppCore {
                 }
                 let mut mail = Proc::new(program);
                 mail.args(&args);
-                spawn_reaped(&mut mail);
+                let dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+                // Detached: the mail client is its own window and must outlive this process.
+                open_with::spawn_detached(mail, &dir);
             }
             Command::Undo => {
                 if let Some(action) = self.undo_stack.pop() {
@@ -3587,6 +3643,15 @@ impl AppCore {
                 if !open_terminal(&here) {
                     self.status = "No terminal emulator could be started.".into();
                 }
+            }
+            Command::Close => {
+                // This app's own custom title-bar close button (as opposed to the OS/window-
+                // manager decoration, which raises `close_requested()` on the viewport input
+                // instead). Just record the request here: only the caller -- `ui_root` for the
+                // root window, `register_child_window` for a child -- knows whether this is the
+                // root (which must be hidden, not actually closed, while other windows remain)
+                // or a child (which can always just close), so it alone decides what to do.
+                self.close_requested = true;
             }
             Command::Options => {
                 // No native "folder and search options" dialog on Linux; the closest
@@ -4207,6 +4272,14 @@ fn register_child_window(
                 core.swap_window(&mut child);
                 core.window_frame(ui, &window_ctx);
                 let title = window_title(&core.state.location);
+                // This app's own custom title-bar close button (`Command::Close`, handled in
+                // `handle` by setting `close_requested`) is just as valid a close request as
+                // the OS decoration's, above: a child never needs the root's hide-instead
+                // treatment, so it can go straight to the same `child.close = true` that path
+                // uses.
+                if std::mem::take(&mut core.close_requested) {
+                    child.close = true;
+                }
                 core.swap_window(&mut child);
 
                 if child.launch_title.is_none() && title != child.title {
@@ -4272,6 +4345,137 @@ fn paths_from_clipboard_text(text: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// What [`AppCore::paste_clipboard_text_as_file`] should name a new file holding clipboard
+/// text that is not an existing path list (see `clipboard_paths`): a stem and extension
+/// guessed from the text's content, most specific match first.
+fn guess_pasted_text_kind(text: &str) -> (&'static str, &'static str) {
+    let trimmed = text.trim_start();
+    let first_line = trimmed.lines().next().unwrap_or("");
+
+    if looks_like_patch(trimmed, first_line) {
+        return ("Pasted Patch", "patch");
+    }
+    if let Some(ext) = shebang_extension(first_line) {
+        return ("Pasted Script", ext);
+    }
+    if looks_like_markdown(trimmed) {
+        return ("Pasted Notes", "md");
+    }
+    if looks_like_python(trimmed) {
+        return ("Pasted Script", "py");
+    }
+    if looks_like_shell_script(trimmed) {
+        return ("Pasted Script", "sh");
+    }
+    ("Pasted Text", "txt")
+}
+
+/// A unified/git diff: `git diff` / `git format-patch` output, or anything with an
+/// `@@ ... @@` hunk header or matching `--- a/...` / `+++ b/...` file markers.
+fn looks_like_patch(text: &str, first_line: &str) -> bool {
+    if first_line.starts_with("diff --git ") || first_line.starts_with("Index: ") {
+        return true;
+    }
+    if first_line.starts_with("From ") && text.contains("\nSubject: [PATCH") {
+        return true;
+    }
+    let mut saw_old_marker = false;
+    for line in text.lines().take(100) {
+        if line.starts_with("@@ ") && line[3..].contains("@@") {
+            return true;
+        }
+        if line.starts_with("--- a/") || line.starts_with("--- /dev/null") {
+            saw_old_marker = true;
+        } else if saw_old_marker
+            && (line.starts_with("+++ b/") || line.starts_with("+++ /dev/null"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// `#!/usr/bin/env python3`, `#!/bin/bash`, and similar: the clearest possible signal, so it
+/// is checked before any heuristic guess.
+fn shebang_extension(first_line: &str) -> Option<&'static str> {
+    let program = first_line.strip_prefix("#!")?.trim();
+    if program.contains("python") {
+        Some("py")
+    } else if program.contains("bash") || program.ends_with("/sh") || program.ends_with(" sh") {
+        Some("sh")
+    } else {
+        None
+    }
+}
+
+/// A Markdown heading (`#` through `######`, followed by a space) plus at least one other
+/// everyday Markdown construct (a list, a fenced code block, a block quote, bold text or a
+/// link), so a lone `#` used for something else (a shell comment, a hashtag) is not enough
+/// on its own.
+fn looks_like_markdown(text: &str) -> bool {
+    let mut has_heading = false;
+    let mut has_other = false;
+    for line in text.lines() {
+        let line = line.trim_start();
+        if !has_heading {
+            let hashes = line.chars().take_while(|&c| c == '#').count();
+            if (1..=6).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ') {
+                has_heading = true;
+            }
+        }
+        if line.starts_with("- ")
+            || line.starts_with("* ")
+            || line.starts_with("+ ")
+            || line.starts_with("```")
+            || line.starts_with("> ")
+            || (line.contains("**") && line.matches("**").count() >= 2)
+            || (line.contains("](") && line.contains('['))
+        {
+            has_other = true;
+        }
+    }
+    has_heading && has_other
+}
+
+/// Common top-level Python constructs; a shebang is checked separately (and earlier).
+fn looks_like_python(text: &str) -> bool {
+    text.lines().take(60).any(|line| {
+        let line = line.trim_start();
+        line.starts_with("def ")
+            || (line.starts_with("class ") && line.trim_end().ends_with(':'))
+            || line.starts_with("import ")
+            || (line.starts_with("from ") && line.contains(" import "))
+            || line == "if __name__ == \"__main__\":"
+            || line == "if __name__ == '__main__':"
+    })
+}
+
+/// Common shell-script syntax beyond a shebang: a matching `if [ ... ]` / `fi` or
+/// `... do` / `done` pair, or a `#!/bin/...` shebang found further down (e.g. after a
+/// licence header).
+fn looks_like_shell_script(text: &str) -> bool {
+    let (mut saw_if, mut saw_fi, mut saw_do, mut saw_done) = (false, false, false, false);
+    for line in text.lines().take(200) {
+        let line = line.trim();
+        if line.starts_with("#!/bin/") || line.starts_with("#!/usr/bin/env ") {
+            return true;
+        }
+        if line.starts_with("if [ ") || line.starts_with("if [[ ") {
+            saw_if = true;
+        }
+        if line == "fi" || line.starts_with("fi ") || line.ends_with("; fi") {
+            saw_fi = true;
+        }
+        if line.ends_with("; do") || line == "do" {
+            saw_do = true;
+        }
+        if line == "done" || line.starts_with("done ") {
+            saw_done = true;
+        }
+    }
+    (saw_if && saw_fi) || (saw_do && saw_done)
+}
+
 /// "<folder> - File Manager", as shown in an extra window's title bar.
 fn window_title(location: &Path) -> String {
     let name = if location == Path::new(THIS_PC_LOCATION) {
@@ -4317,21 +4521,34 @@ impl AppCore {
         self.poll_workers(&ctx);
         self.poll_open_requests(&ctx);
         self.poll_hyprland_placements();
-        // Closing the first window must not take the other windows with it. While others are
-        // open, only hide it; the process ends when the last window is closed.
-        if !self.quitting
-            && !self.root_hidden
-            && !self.children.is_empty()
-            && ctx.input(|i| i.viewport().close_requested())
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            self.root_hidden = true;
-            self.flush_state();
-        }
+        // The OS/window-manager decoration's close request arrives as viewport input, visible
+        // any time this frame. This app's own custom title-bar close button instead goes
+        // through `Command::Close`, handled inside `window_frame` (via `handle`), which can
+        // only set `close_requested` -- deciding what that means is this function's job, since
+        // only it knows whether other windows exist.
+        let os_close_requested = ctx.input(|i| i.viewport().close_requested());
         self.window_frame(ui, &ctx);
+        let custom_close_requested = std::mem::take(&mut self.close_requested);
         self.sync_remembered_prefs();
         self.reload_settings_if_edited(&ctx);
+        // Closing the first window -- by either path above -- must not take the other windows
+        // with it. While others are open, only hide it; the process ends when the last window
+        // is closed.
+        if !self.quitting && !self.root_hidden && (os_close_requested || custom_close_requested) {
+            if !self.children.is_empty() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                self.root_hidden = true;
+                self.flush_state();
+            } else {
+                // Nothing else to keep running for: let this one really close. The OS path
+                // already has a close in flight (we never cancel it here); the custom-button
+                // path has none, so ask for one explicitly. Sending it again in the OS case is
+                // harmless -- the window is already on its way out.
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         // While the root is hidden, keep `anchor_child` pointing at a window that still
         // exists, promoting a different surviving window the moment the current one closes.
         if self.root_hidden {
@@ -6642,6 +6859,7 @@ fn open_in_editor(path: &Path) -> bool {
             candidates.push(value);
         }
     }
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
     for candidate in candidates {
         let mut parts = candidate.split_whitespace();
         let Some(program) = parts.next() else {
@@ -6649,10 +6867,9 @@ fn open_in_editor(path: &Path) -> bool {
         };
         let mut command = Proc::new(program);
         command.args(parts).arg(path);
-        if let Ok(mut child) = command.spawn() {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
+        // Detached (own process group, null stdio): the editor must keep running after this
+        // window, or this whole process, closes.
+        if open_with::spawn_detached(command, dir) {
             return true;
         }
     }
@@ -6752,28 +6969,14 @@ fn open_terminal_with(dir: &Path, script: Option<&str>) -> bool {
             }
         }
         let mut command = Proc::new(&program);
-        command.args(&args).current_dir(dir);
-        if let Ok(mut child) = command.spawn() {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
+        command.args(&args);
+        // Detached (own process group, null stdio): the terminal is a long-lived window of
+        // its own and must survive this process closing, exactly like "Open with" and "Run".
+        if open_with::spawn_detached(command, dir) {
             return true;
         }
     }
     false
-}
-
-/// Start a detached helper process (opener, terminal) without leaving a zombie.
-///
-/// Dropping a `Child` without `wait()` leaves a defunct process behind on Unix
-/// once it exits. A short-lived thread reaps it, so the UI never blocks and
-/// nothing lingers; a failed spawn (tool not installed) is simply ignored.
-fn spawn_reaped(cmd: &mut Proc) {
-    if let Ok(mut child) = cmd.spawn() {
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-    }
 }
 
 #[cfg(test)]
