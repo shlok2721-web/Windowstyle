@@ -254,16 +254,126 @@ The complete list is available inside the app.
 
 ---
 
-## Download and Run
+## Download and Install
 
-1. Download **`file-manager-linux-x86_64.tar.gz`** from the [Releases](../../releases) page.
-2. Extract the archive. It contains the `file-manager` executable and this README.
-3. Run the `file-manager` executable. No installer is required.
+Windowstyle can be installed either from a prebuilt release or directly from the Git repository. The source-install command below builds the application and installs the executable, desktop launcher and SVG icon for the current user. It does not require `sudo`.
+
+### Install directly from Git
+
+**Requirements:** Git, the stable Rust toolchain (including Cargo), and a 64-bit x86-64 Linux desktop running X11 or Wayland with a working OpenGL driver.
+
+Copy and run:
+
+```bash
+set -e
+
+REPO="https://github.com/shlok2721-web/Windowstyle.git"
+BUILD_DIR="$(mktemp -d)"
+BIN_DIR="$HOME/.local/bin"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+APP_DIR="$DATA_DIR/applications"
+ICON_DIR="$DATA_DIR/icons/hicolor/scalable/apps"
+APP_NAME="windowstyle-file-manager"
+APP="$BIN_DIR/$APP_NAME"
+
+trap 'rm -rf "$BUILD_DIR"' EXIT
+
+git clone --depth 1 "$REPO" "$BUILD_DIR/Windowstyle"
+cd "$BUILD_DIR/Windowstyle"
+
+cargo build --release --locked --package fm_app
+
+install -d "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
+install -m 755 target/release/file-manager "$APP"
+install -m 644 assets/Desktop-icon.svg "$ICON_DIR/file-manager.svg"
+
+cat > "$APP_DIR/$APP_NAME.desktop" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Windowstyle File Manager
+Comment=Windows 10-style file manager for Linux
+Exec="$APP" %U
+TryExec="$APP"
+Icon=file-manager
+Terminal=false
+StartupNotify=true
+Categories=Utility;FileManager;
+EOF
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$APP_DIR" || true
+fi
+
+printf '\nWindowstyle was installed successfully.\n'
+printf 'Executable: %s\n' "$APP"
+printf 'Desktop entry: %s\n' "$APP_DIR/$APP_NAME.desktop"
+printf 'Icon: %s\n' "$ICON_DIR/file-manager.svg"
+printf '\nIf ~/.local/bin is not already in your PATH, add it to your shell configuration.\n'
+```
+
+This installs the files in the standard per-user locations:
+
+| Component | Install location |
+|---|---|
+| Executable | `~/.local/bin/windowstyle-file-manager` |
+| Desktop entry | `~/.local/share/applications/windowstyle-file-manager.desktop` |
+| Application icon | `~/.local/share/icons/hicolor/scalable/apps/file-manager.svg` |
+
+If `XDG_DATA_HOME` is set, the desktop entry and icon are placed under that directory instead of `~/.local/share`. The launcher uses the installed executable's absolute path, so it does not depend on the desktop environment inheriting your shell's `PATH`.
+
+After installation, Windowstyle should appear in your desktop environment's application launcher. The installed executable and desktop-entry file share the basename `windowstyle-file-manager` (the desktop entry adds the `.desktop` suffix). You can start it from a terminal with:
+
+```bash
+windowstyle-file-manager
+```
+
+### Build manually from an existing clone
+
+If you have already cloned the repository, run these commands from its root directory:
+
+```bash
+cargo build --release --locked --package fm_app
+
+install -Dm755 target/release/file-manager "$HOME/.local/bin/windowstyle-file-manager"
+
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+install -Dm644 assets/Desktop-icon.svg \\
+    "$DATA_DIR/icons/hicolor/scalable/apps/file-manager.svg"
+
+mkdir -p "$DATA_DIR/applications"
+cat > "$DATA_DIR/applications/windowstyle-file-manager.desktop" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Windowstyle File Manager
+Comment=Windows 10-style file manager for Linux
+Exec="$HOME/.local/bin/windowstyle-file-manager" %U
+TryExec="$HOME/.local/bin/windowstyle-file-manager"
+Icon=file-manager
+Terminal=false
+StartupNotify=true
+Categories=Utility;FileManager;
+EOF
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$DATA_DIR/applications" || true
+fi
+```
+
+### Download a prebuilt release
+
+1. Download the Linux x86-64 archive from the [Releases](../../releases) page.
+2. Extract the archive.
+3. Run the `file-manager` executable.
+
+The prebuilt archive is a portable build; use the Git installation command above if you want the executable, desktop entry and icon installed automatically.
 
 ### Requirements
 
 - 64-bit (x86-64) Linux desktop running X11 or Wayland
 - A working OpenGL driver
+- For source installation: Git and the stable Rust toolchain
 
 ### Optional tools
 

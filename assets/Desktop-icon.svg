@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="rear" x1="28" y1="30" x2="218" y2="224" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFC928"/>
+      <stop offset="1" stop-color="#EBA500"/>
+    </linearGradient>
+    <linearGradient id="front" x1="52" y1="88" x2="204" y2="226" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFD928"/>
+      <stop offset="0.55" stop-color="#FFC400"/>
+      <stop offset="1" stop-color="#F2AE00"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="54" y1="83" x2="190" y2="185" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E9EDF2"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="75" y1="90" x2="170" y2="215" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".22"/>
+      <stop offset=".6" stop-color="#FFFFFF" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rear folder: level top and bottom, centered tab -->
+  <path d="M20 57
+           C20 48.7 26.7 42 35 42
+           H99
+           C105 42 110 44.2 114.5 48.5
+           L133.5 66.5
+           C137.2 70 141.3 72 147 72
+           H220
+           C229 72 236 79 236 88
+           V205
+           C236 214 229 221 220 221
+           H36
+           C27 221 20 214 20 205Z"
+        fill="url(#rear)"/>
+
+  <!-- Paper stack, kept square and level -->
+  <path d="M39 89
+           H211
+           C216.5 89 221 93.5 221 99
+           V181
+           H39
+           C33.5 181 29 176.5 29 171
+           V99
+           C29 93.5 33.5 89 39 89Z"
+        fill="#E4E5E7"/>
+  <path d="M42 94
+           H207
+           C212 94 216 98 216 103
+           V176
+           H42
+           C37 176 34 173 34 168
+           V103
+           C34 98 37 94 42 94Z"
+        fill="url(#paper)"/>
+
+  <!-- Front panel: straight base, upright sides, balanced shoulders -->
+  <path d="M35 111
+           C35 102.7 41.7 96 50 96
+           H151
+           C157 96 162.5 94.5 167.8 91.5
+           L187.7 80
+           C191.4 77.9 195.4 77 200 77
+           H221
+           C230 77 237 84 237 93
+           V207
+           C237 216 230 223 221 223
+           H35
+           C26 223 19 216 19 207
+           V127
+           C19 118 25 111 35 111Z"
+        fill="url(#front)"/>
+  <path d="M35 111
+           C35 102.7 41.7 96 50 96
+           H151
+           C157 96 162.5 94.5 167.8 91.5
+           L187.7 80
+           C191.4 77.9 195.4 77 200 77
+           H221
+           C230 77 237 84 237 93
+           V207
+           C237 216 230 223 221 223
+           H35
+           C26 223 19 216 19 207
+           V127
+           C19 118 25 111 35 111Z"
+        fill="url(#shine)"/>
+</svg>
