@@ -28,7 +28,7 @@ fn menu_bg() -> Color32 {
     if theme::dark_mode() {
         Color32::from_rgb(37, 37, 38)
     } else {
-        Color32::from_rgb(242, 242, 242)
+        Color32::from_rgb(250, 247, 239)
     }
 }
 

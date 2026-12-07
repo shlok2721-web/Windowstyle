@@ -267,8 +267,9 @@ impl Default for RibbonSettings {
 #[serde(default)]
 pub struct NavSettings {
     /// Whether the "This PC" node in the navigation pane starts expanded (showing its
-    /// drives right away) or collapsed (a single row until clicked). `true` keeps the
-    /// previous behaviour.
+    /// drives right away) or collapsed (a single row until clicked). Defaults to `false`
+    /// (collapsed); only used when the setting is absent from the config file, so an
+    /// existing user preference saved to disk is always honoured over this default.
     pub this_pc_expanded: bool,
     /// How often, in seconds, the app rescans block devices for newly attached or
     /// detached drives (`lsblk`). 0 means never; otherwise the consumer clamps to 5..=20.
@@ -278,7 +279,7 @@ pub struct NavSettings {
 impl Default for NavSettings {
     fn default() -> Self {
         Self {
-            this_pc_expanded: true,
+            this_pc_expanded: false,
             drive_poll_secs: default_drive_poll_secs(),
         }
     }

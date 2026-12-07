@@ -3,7 +3,7 @@
 //! type-ahead find, drag & drop and context menus.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::epaint::StrokeKind;
@@ -401,6 +401,10 @@ fn grid_of(st: &ExplorerState, v: ViewMode) -> Option<Grid> {
         g.cell = vec2(w, h);
         g.icon = (w - 14.0).clamp(40.0, 96.0);
     }
+    if v == ViewMode::Tiles && st.location == Path::new(THIS_PC_LOCATION) {
+        g.cell = vec2(372.0, 128.0);
+        g.icon = 108.0;
+    }
     Some(g)
 }
 
@@ -487,8 +491,13 @@ fn build_layout<'a>(st: &ExplorerState, set: &'a GroupSet, avail: Vec2) -> Layou
             geo = Geo::List { col_w, per_col };
         }
         v => {
-            let g = grid_of(st, v).expect("grid view");
+            let mut g = grid_of(st, v).expect("grid view");
             let cols = (((avail.x - 8.0) / g.cell.x).floor() as usize).max(1);
+            if v == ViewMode::Tiles && st.location == Path::new(THIS_PC_LOCATION) {
+                // This PC: share the full width equally between the columns, so the
+                // tiles are evenly spaced and reach the right edge of the pane.
+                g.cell.x = ((avail.x - 8.0) / cols as f32).floor();
+            }
             for (gi, grp) in set.groups.iter().enumerate() {
                 let (hdr_y, y0, collapsed) = open(gi, &mut y);
                 if collapsed {
@@ -1252,9 +1261,10 @@ fn draw_content(
             } else {
                 None
             };
-            let want_delete = quad_delete_held.is_some()
+            let want_delete = (quad_delete_held.is_some()
                 || gesture_fingers.is_some_and(|n| n >= 4)
-                || (middle && mods.ctrl && mods.shift);
+                || (middle && mods.ctrl && mods.shift))
+                && st.location != Path::new(THIS_PC_LOCATION);
             let want_copy = !want_delete && (gesture_fingers == Some(3) || middle);
             if want_delete {
                 // Landing on an item that's already part of a multi-selection deletes the
@@ -1872,12 +1882,27 @@ fn paint_item(
             paint_icon_or_thumb(&p, e, icon_r);
             let tx = r.left() + g.icon + 12.0;
             let w = r.right() - tx - 6.0;
+            let this_pc = st.location == Path::new(THIS_PC_LOCATION);
+            let this_pc_folder = this_pc && e.kind == EntryKind::Folder;
+            // (name y, bar y, bar height, caption y) inside the tile.
+            let (name_dy, bar_dy, bar_h, cap_dy) = if this_pc {
+                (35.0, 57.0, 18.0, 79.0)
+            } else {
+                (4.0, 23.0, 12.0, 38.0)
+            };
             if !skip_name {
                 let gl = fit(&p, name, font.clone(), colors::text(), w, 1, false);
-                p.galley(pos2(tx, r.top() + 4.0), gl, colors::text());
+                let y = if this_pc_folder {
+                    r.center().y - gl.size().y / 2.0
+                } else {
+                    r.top() + name_dy
+                };
+                p.galley(pos2(tx, y), gl, colors::text());
             }
-            if let (EntryKind::Drive, Some((total, free))) = (e.kind, e.space) {
-                let bar = Rect::from_min_size(pos2(tx, r.top() + 23.0), vec2(w.min(150.0), 12.0));
+            if this_pc_folder {
+                // Windows lists the user folders by name only.
+            } else if let (EntryKind::Drive, Some((total, free))) = (e.kind, e.space) {
+                let bar = Rect::from_min_size(pos2(tx, r.top() + bar_dy), vec2(w.min(240.0), bar_h));
                 let used = if total > 0 {
                     1.0 - free as f32 / total as f32
                 } else {
@@ -1889,7 +1914,7 @@ fn paint_item(
                     if theme::dark_mode() {
                         Color32::from_rgb(58, 58, 58)
                     } else {
-                        Color32::from_rgb(230, 230, 230)
+                        Color32::from_rgb(232, 227, 214)
                     },
                 );
                 let fill = Rect::from_min_size(bar.min, vec2(bar.width() * used, bar.height()));
@@ -1910,7 +1935,7 @@ fn paint_item(
                 );
                 let t = format!("{} free of {}", format_size(free), format_size(total));
                 let gl = fit(&p, &t, small.clone(), colors::text_secondary(), w, 1, false);
-                p.galley(pos2(tx, r.top() + 38.0), gl, colors::text_secondary());
+                p.galley(pos2(tx, r.top() + cap_dy), gl, colors::text_secondary());
             } else {
                 let gl = fit(
                     &p,

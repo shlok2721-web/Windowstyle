@@ -5,6 +5,10 @@ edition = "2024"
 
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
+# Rasterises SVG sources into the same plain-RGBA `Thumbnail` every other format produces
+# (see `generate_svg`), so SVG thumbnails go through one decode path alongside PNG/JPEG/etc.
+# No egui dependency pulled in: resvg/usvg/tiny-skia are plain, output a pixel buffer.
+resvg = { version = "0.45", default-features = false }
 walkdir = "2.5.0"
 fm_persist = { path = "../fm_persist" }
 

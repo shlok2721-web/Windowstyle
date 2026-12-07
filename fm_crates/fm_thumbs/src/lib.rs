@@ -37,6 +37,10 @@ impl Thumbnail {
 pub enum ThumbError {
     Io(std::io::Error),
     Decode(image::ImageError),
+    /// An SVG source that couldn't be parsed, had no renderable size, or exceeded
+    /// `MAX_SVG_BYTES`. Kept separate from `Decode` since `usvg`'s error type isn't an
+    /// `image::ImageError`.
+    SvgDecode,
     /// `max_edge` was 0.
     InvalidSize,
     UnsupportedMedia,
@@ -51,6 +55,7 @@ impl fmt::Display for ThumbError {
         match self {
             Self::Io(e) => write!(f, "i/o error: {e}"),
             Self::Decode(e) => write!(f, "decode error: {e}"),
+            Self::SvgDecode => write!(f, "could not rasterise this SVG"),
             Self::InvalidSize => write!(f, "thumbnail size must be > 0"),
             Self::UnsupportedMedia => write!(f, "unsupported media type"),
             Self::VideoToolUnavailable => write!(f, "video thumbnails require ffmpeg"),
@@ -82,9 +87,10 @@ impl From<image::ImageError> for ThumbError {
     }
 }
 
-/// Extensions this crate can decode (matches the enabled `image` features).
+/// Extensions this crate can decode (matches the enabled `image` features, plus `svg`
+/// which is rasterised separately through `resvg` -- see `generate_svg`).
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff",
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "svg",
 ];
 
 pub fn is_supported(path: &Path) -> bool {
@@ -93,6 +99,24 @@ pub fn is_supported(path: &Path) -> bool {
             .iter()
             .any(|s| e.eq_ignore_ascii_case(s))
     })
+}
+
+fn is_svg_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+}
+
+/// Content sniff for bytes with no filename to go by (`generate_from_bytes`): true if the
+/// data looks like an SVG/XML document rather than a raster image. Only the first slice is
+/// checked, so this stays cheap even for a large file.
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(512)];
+    let text = String::from_utf8_lossy(head);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    trimmed.starts_with("<?xml")
+        || trimmed.starts_with("<svg")
+        || (trimmed.starts_with("<!--") && trimmed.contains("<svg"))
 }
 
 /// Decode limits so a hostile/huge image cannot exhaust memory.
@@ -110,6 +134,9 @@ pub fn generate(path: &Path, max_edge: u32) -> Result<Thumbnail, ThumbError> {
     if max_edge == 0 {
         return Err(ThumbError::InvalidSize);
     }
+    if is_svg_path(path) {
+        return generate_svg(&std::fs::read(path)?, max_edge);
+    }
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     reader.limits(limits());
     finish(reader.decode()?, max_edge)
@@ -120,9 +147,55 @@ pub fn generate_from_bytes(bytes: &[u8], max_edge: u32) -> Result<Thumbnail, Thu
     if max_edge == 0 {
         return Err(ThumbError::InvalidSize);
     }
+    if looks_like_svg(bytes) {
+        return generate_svg(bytes, max_edge);
+    }
     let mut reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     reader.limits(limits());
     finish(reader.decode()?, max_edge)
+}
+
+/// Largest SVG source this will rasterise (an XML bomb or similarly hostile file is cheap to
+/// read but must not be handed to the parser), matching the spirit of `limits()` for raster
+/// decodes.
+const MAX_SVG_BYTES: usize = 8 * 1024 * 1024;
+
+/// Rasterise an SVG into a `Thumbnail` at its own aspect ratio -- unlike the fixed, centred
+/// square `egui_explorer::icons` uses for icons, a thumbnail keeps the source's proportions
+/// the same way every raster format already does, scaled so its longest edge is `max_edge`
+/// (vector art is never blurry, so there's no "native resolution" to cap at or preserve).
+/// Purely a decode path: never touches the file on disk.
+fn generate_svg(data: &[u8], max_edge: u32) -> Result<Thumbnail, ThumbError> {
+    if data.len() > MAX_SVG_BYTES {
+        return Err(ThumbError::SvgDecode);
+    }
+    let tree =
+        resvg::usvg::Tree::from_data(data, &resvg::usvg::Options::default())
+            .map_err(|_| ThumbError::SvgDecode)?;
+    let size = tree.size();
+    let (w, h) = (size.width(), size.height());
+    if !(w > 0.0 && h > 0.0) {
+        return Err(ThumbError::SvgDecode);
+    }
+    let scale = max_edge as f32 / w.max(h);
+    let out_w = (w * scale).round().max(1.0) as u32;
+    let out_h = (h * scale).round().max(1.0) as u32;
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
+    let mut pixmap =
+        resvg::tiny_skia::Pixmap::new(out_w, out_h).ok_or(ThumbError::SvgDecode)?;
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    // `Thumbnail` is straight (non-premultiplied) RGBA like every other decode here, but
+    // tiny-skia's pixmap is premultiplied, so each pixel needs converting back.
+    let mut rgba = Vec::with_capacity(pixmap.data().len());
+    for px in pixmap.pixels() {
+        let c = px.demultiply();
+        rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+    }
+    Ok(Thumbnail {
+        width: out_w,
+        height: out_h,
+        rgba,
+    })
 }
 
 fn finish(img: DynamicImage, max_edge: u32) -> Result<Thumbnail, ThumbError> {
@@ -450,9 +523,10 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
 
 /// Common raster/vector/camera formats that may be images but are not decoded by this build.
 /// Audits report them as unsupported instead of incorrectly claiming their thumbnail is absent.
+/// (`svg` used to be listed here; it's decoded now -- see `generate_svg`.)
 const UNSUPPORTED_IMAGE_EXTENSIONS: &[&str] = &[
     "arw", "avif", "cr2", "cr3", "dng", "heic", "heif", "jxl", "nef", "orf", "pef", "psd", "raf",
-    "raw", "rw2", "srw", "svg", "xcf",
+    "raw", "rw2", "srw", "xcf",
 ];
 
 /// High-level source media type supported by the thumbnail store.
@@ -1748,8 +1822,11 @@ mod persistent_store_tests {
     #[test]
     fn unsupported_image_format_is_reported_without_generation() {
         let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("image.svg");
-        fs::write(&source, b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>").unwrap();
+        // `.svg` used to be the example here; it's a supported, decodable format now (see
+        // `svg_thumbnail_is_rasterised_at_its_own_aspect_ratio` below), so this uses a format
+        // that genuinely isn't decoded by this build instead.
+        let source = root.path().join("image.heic");
+        fs::write(&source, b"not actually a heic file").unwrap();
         let cache = root.path().join("cache");
         let store = ThumbnailStore::new(&cache, 64);
 
@@ -1758,6 +1835,37 @@ mod persistent_store_tests {
         assert_eq!(report.scanned_media, 1);
         assert!(!cache.exists(), "audit must not create a cache directory");
         assert!(!ThumbnailStore::is_supported_media(&source));
+    }
+
+    #[test]
+    fn svg_thumbnail_is_rasterised_at_its_own_aspect_ratio() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("image.svg");
+        fs::write(
+            &source,
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200">
+                   <rect width="400" height="200" fill="#ff0000"/>
+               </svg>"##,
+        )
+        .unwrap();
+
+        assert!(ThumbnailStore::is_supported_media(&source));
+        let thumb = generate(&source, 64).expect("SVG should rasterise");
+        // 2:1 source, longest edge capped at max_edge: width hits the cap, height is scaled
+        // to match (never squared/padded the way icon rendering is).
+        assert_eq!((thumb.width, thumb.height), (64, 32));
+        assert_eq!(thumb.rgba.len(), (thumb.width * thumb.height * 4) as usize);
+        // Straight (non-premultiplied) alpha like every other decoded format: a fully opaque
+        // red fill is exactly 255 in the red channel, not scaled down by alpha.
+        assert_eq!(&thumb.rgba[0..4], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn malformed_svg_is_a_decode_error_not_a_panic() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("broken.svg");
+        fs::write(&source, b"<svg this is not valid xml").unwrap();
+        assert!(matches!(generate(&source, 64), Err(ThumbError::SvgDecode)));
     }
 
     #[test]
