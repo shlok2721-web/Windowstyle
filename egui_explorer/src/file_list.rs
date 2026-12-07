@@ -402,8 +402,8 @@ fn grid_of(st: &ExplorerState, v: ViewMode) -> Option<Grid> {
         g.icon = (w - 14.0).clamp(40.0, 96.0);
     }
     if v == ViewMode::Tiles && st.location == Path::new(THIS_PC_LOCATION) {
-        g.cell = vec2(392.0, 144.0);
-        g.icon = 128.0;
+        g.cell = vec2(372.0, 128.0);
+        g.icon = 108.0;
     }
     Some(g)
 }
@@ -491,8 +491,13 @@ fn build_layout<'a>(st: &ExplorerState, set: &'a GroupSet, avail: Vec2) -> Layou
             geo = Geo::List { col_w, per_col };
         }
         v => {
-            let g = grid_of(st, v).expect("grid view");
+            let mut g = grid_of(st, v).expect("grid view");
             let cols = (((avail.x - 8.0) / g.cell.x).floor() as usize).max(1);
+            if v == ViewMode::Tiles && st.location == Path::new(THIS_PC_LOCATION) {
+                // This PC: share the full width equally between the columns, so the
+                // tiles are evenly spaced and reach the right edge of the pane.
+                g.cell.x = ((avail.x - 8.0) / cols as f32).floor();
+            }
             for (gi, grp) in set.groups.iter().enumerate() {
                 let (hdr_y, y0, collapsed) = open(gi, &mut y);
                 if collapsed {
@@ -1881,7 +1886,7 @@ fn paint_item(
             let this_pc_folder = this_pc && e.kind == EntryKind::Folder;
             // (name y, bar y, bar height, caption y) inside the tile.
             let (name_dy, bar_dy, bar_h, cap_dy) = if this_pc {
-                (43.0, 65.0, 18.0, 87.0)
+                (35.0, 57.0, 18.0, 79.0)
             } else {
                 (4.0, 23.0, 12.0, 38.0)
             };
