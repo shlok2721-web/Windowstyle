@@ -176,7 +176,7 @@ fn read_node(path: &str, ctx: &egui::Context) {
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(HOLD_MIN);
-                    fire_once(since, HOLD_MIN.as_millis() as u64, &ctx);
+                    fire_once(since, &ctx);
                 });
             }
             0 => {
@@ -187,7 +187,7 @@ fn read_node(path: &str, ctx: &egui::Context) {
                         // Normally the HOLD_MIN timer above has already fired by the time
                         // fingers come up; this only catches a timer thread that was
                         // scheduled late, using the fuller duration now that it's known.
-                        fire_once(since, held_ms, &ctx);
+                        fire_once(since, &ctx);
                     }
                     // Shorter than HOLD_MIN: an accidental brush, ignored.
                     ACTIVE_FIRED.store(false, Ordering::Relaxed);
