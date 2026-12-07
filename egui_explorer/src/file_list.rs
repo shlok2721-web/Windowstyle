@@ -1909,7 +1909,7 @@ fn paint_item(
                     if theme::dark_mode() {
                         Color32::from_rgb(58, 58, 58)
                     } else {
-                        Color32::from_rgb(230, 230, 230)
+                        Color32::from_rgb(232, 227, 214)
                     },
                 );
                 let fill = Rect::from_min_size(bar.min, vec2(bar.width() * used, bar.height()));

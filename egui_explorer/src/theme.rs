@@ -14,7 +14,7 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(0, 0, 0)
         } else {
-            Color32::from_rgb(244, 243, 239)
+            Color32::from_rgb(250, 247, 240)
         }
     }
     /// Navigation pane background. Kept at the previous dark grey while the rest of the
@@ -23,7 +23,7 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(10, 10, 10)
         } else {
-            Color32::from_rgb(239, 239, 234)
+            Color32::from_rgb(247, 243, 234)
         }
     }
     /// Title bar, quick-access toolbar, status bar and the ribbon tab strip.
@@ -31,7 +31,7 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(8, 8, 8)
         } else {
-            Color32::from_rgb(245, 244, 240)
+            Color32::from_rgb(243, 238, 226)
         }
     }
     /// Preview/details pane and dialog surfaces.
@@ -39,7 +39,7 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(13, 13, 13)
         } else {
-            Color32::from_rgb(240, 240, 236)
+            Color32::from_rgb(244, 240, 230)
         }
     }
     /// Navigation / address row (breadcrumbs and navigation buttons).
@@ -47,7 +47,7 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(9, 9, 9)
         } else {
-            Color32::from_rgb(240, 240, 236)
+            Color32::from_rgb(247, 243, 234)
         }
     }
     /// Quick-access toolbar.
@@ -55,7 +55,7 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(8, 8, 8)
         } else {
-            Color32::from_rgb(240, 240, 236)
+            Color32::from_rgb(243, 238, 226)
         }
     }
     /// File-list column headers.
@@ -63,7 +63,7 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(0, 0, 0)
         } else {
-            Color32::from_rgb(240, 240, 236)
+            Color32::from_rgb(250, 247, 240)
         }
     }
     /// Content area inside dialogs (the dialog frame and title bar use `panel_bg`).
@@ -71,35 +71,35 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(13, 13, 13)
         } else {
-            Color32::from_rgb(247, 246, 242)
+            Color32::from_rgb(250, 247, 240)
         }
     }
     pub fn ribbon_bg() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(8, 8, 8)
         } else {
-            Color32::from_rgb(238, 238, 234)
+            Color32::from_rgb(248, 244, 235)
         }
     }
     pub fn ribbon_border() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(32, 32, 32)
         } else {
-            Color32::from_rgb(212, 212, 205)
+            Color32::from_rgb(224, 217, 200)
         }
     }
     pub fn tab_selected_bg() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(8, 8, 8)
         } else {
-            Color32::from_rgb(238, 238, 234)
+            Color32::from_rgb(248, 244, 235)
         }
     }
     pub fn tab_hover_bg() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(18, 18, 18)
         } else {
-            Color32::from_rgb(233, 233, 228)
+            Color32::from_rgb(238, 232, 217)
         }
     }
     pub fn file_tab() -> Color32 {
@@ -128,21 +128,21 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(232, 232, 232)
         } else {
-            Color32::from_rgb(37, 37, 37)
+            Color32::from_rgb(40, 37, 32)
         }
     }
     pub fn text_disabled() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(120, 120, 120)
         } else {
-            Color32::from_rgb(150, 150, 143)
+            Color32::from_rgb(148, 141, 128)
         }
     }
     pub fn text_secondary() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(175, 175, 175)
         } else {
-            Color32::from_rgb(102, 102, 96)
+            Color32::from_rgb(112, 105, 93)
         }
     }
     pub fn accent() -> Color32 {
@@ -157,42 +157,42 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(24, 24, 24)
         } else {
-            Color32::from_rgb(231, 231, 226)
+            Color32::from_rgb(236, 230, 214)
         }
     }
     pub fn btn_hover_border() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(52, 78, 100)
         } else {
-            Color32::from_rgb(196, 205, 211)
+            Color32::from_rgb(214, 205, 182)
         }
     }
     pub fn btn_pressed_fill() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(16, 38, 56)
         } else {
-            Color32::from_rgb(211, 227, 238)
+            Color32::from_rgb(214, 228, 240)
         }
     }
     pub fn btn_pressed_border() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(40, 84, 116)
         } else {
-            Color32::from_rgb(153, 184, 205)
+            Color32::from_rgb(146, 180, 208)
         }
     }
     pub fn btn_checked_fill() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(16, 38, 56)
         } else {
-            Color32::from_rgb(222, 234, 242)
+            Color32::from_rgb(224, 233, 240)
         }
     }
     pub fn btn_checked_border() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(40, 84, 116)
         } else {
-            Color32::from_rgb(153, 184, 205)
+            Color32::from_rgb(146, 180, 208)
         }
     }
 
@@ -200,35 +200,35 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(20, 20, 20)
         } else {
-            Color32::from_rgb(232, 232, 227)
+            Color32::from_rgb(241, 236, 223)
         }
     }
     pub fn item_selected() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(16, 38, 56)
         } else {
-            Color32::from_rgb(222, 234, 242)
+            Color32::from_rgb(219, 232, 243)
         }
     }
     pub fn item_selected_border() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(40, 84, 116)
         } else {
-            Color32::from_rgb(153, 184, 205)
+            Color32::from_rgb(150, 184, 214)
         }
     }
     pub fn item_selected_hover() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(22, 52, 77)
         } else {
-            Color32::from_rgb(211, 227, 238)
+            Color32::from_rgb(206, 223, 239)
         }
     }
     pub fn item_selected_inactive() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(36, 36, 36)
         } else {
-            Color32::from_rgb(232, 232, 228)
+            Color32::from_rgb(232, 228, 217)
         }
     }
 
@@ -236,21 +236,21 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(26, 26, 26)
         } else {
-            Color32::from_rgb(218, 218, 212)
+            Color32::from_rgb(228, 222, 208)
         }
     }
     pub fn field_border() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(48, 48, 48)
         } else {
-            Color32::from_rgb(212, 212, 205)
+            Color32::from_rgb(192, 183, 162)
         }
     }
     pub fn field_bg() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(7, 7, 7)
         } else {
-            Color32::from_rgb(248, 247, 243)
+            Color32::from_rgb(255, 253, 249)
         }
     }
     pub fn field_hover_border() -> Color32 {
@@ -265,14 +265,14 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(160, 185, 210)
         } else {
-            Color32::from_rgb(76, 96, 122)
+            Color32::from_rgb(88, 94, 104)
         }
     }
     pub fn header_hover() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(28, 28, 28)
         } else {
-            Color32::from_rgb(231, 231, 226)
+            Color32::from_rgb(238, 232, 217)
         }
     }
     pub fn group_text() -> Color32 {
@@ -301,14 +301,14 @@ pub mod colors {
         if super::dark_mode() {
             Color32::from_rgb(24, 24, 24)
         } else {
-            Color32::from_rgb(231, 231, 226)
+            Color32::from_rgb(236, 230, 214)
         }
     }
     pub fn caption_pressed() -> Color32 {
         if super::dark_mode() {
             Color32::from_rgb(43, 43, 43)
         } else {
-            Color32::from_rgb(217, 217, 210)
+            Color32::from_rgb(222, 214, 196)
         }
     }
 
@@ -381,12 +381,12 @@ pub fn apply_mode(ctx: &Context, dark: bool) {
     visuals.extreme_bg_color = if dark {
         Color32::from_rgb(8, 8, 8)
     } else {
-        Color32::from_rgb(248, 247, 243)
+        Color32::from_rgb(255, 253, 249)
     };
     visuals.faint_bg_color = if dark {
         Color32::from_rgb(10, 10, 10)
     } else {
-        Color32::from_rgb(240, 240, 236)
+        Color32::from_rgb(244, 240, 230)
     };
     visuals.window_corner_radius = CornerRadius::ZERO;
     visuals.menu_corner_radius = CornerRadius::ZERO;
@@ -397,7 +397,7 @@ pub fn apply_mode(ctx: &Context, dark: bool) {
     visuals.selection.bg_fill = if dark {
         Color32::from_rgb(42, 91, 132)
     } else {
-        Color32::from_rgb(184, 216, 243)
+        Color32::from_rgb(190, 217, 240)
     };
     visuals.selection.stroke = Stroke::new(1.0, colors::accent());
     visuals.hyperlink_color = colors::accent();
@@ -411,7 +411,7 @@ pub fn apply_mode(ctx: &Context, dark: bool) {
     widgets.inactive.bg_fill = if dark {
         Color32::from_rgb(24, 24, 24)
     } else {
-        Color32::from_rgb(228, 228, 223)
+        Color32::from_rgb(232, 226, 210)
     };
     widgets.inactive.bg_stroke = Stroke::NONE;
     widgets.inactive.fg_stroke = Stroke::new(1.0, colors::text());
