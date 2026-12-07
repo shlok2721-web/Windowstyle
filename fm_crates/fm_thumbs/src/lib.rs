@@ -1843,9 +1843,9 @@ mod persistent_store_tests {
         let source = root.path().join("image.svg");
         fs::write(
             &source,
-            br#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200">
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200">
                    <rect width="400" height="200" fill="#ff0000"/>
-               </svg>"#,
+               </svg>"##,
         )
         .unwrap();
 
