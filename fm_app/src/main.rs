@@ -4949,6 +4949,18 @@ fn drive_key(uuid: &str, device: &str) -> String {
     }
 }
 
+/// Windows-style default display name for the two mount points every install has: the boot
+/// partition and the root filesystem. Used only when the drive has no user-assigned alias
+/// (see `[drive-names]`); it is a purely cosmetic label and never touches the real device,
+/// filesystem label or mount point.
+fn default_mountpoint_label(mountpoint: Option<&Path>) -> Option<String> {
+    match mountpoint {
+        Some(p) if p == Path::new("/boot") => Some("C:".to_owned()),
+        Some(p) if p == Path::new("/") => Some("D:".to_owned()),
+        _ => None,
+    }
+}
+
 /// One block-device partition (or whole-disk filesystem) as reported by `lsblk`.
 struct BlockDevice {
     /// Key the drive's custom name is stored under (see [`drive_key`]).
@@ -5214,6 +5226,7 @@ fn block_devices_from_lsblk(text: &str, mounts: &[MountEntry], probe: bool) -> V
         }
         let key = drive_key(f.get("UUID").map(String::as_str).unwrap_or(""), &path);
         let label = drive_alias(&key)
+            .or_else(|| default_mountpoint_label(mountpoint.as_deref()))
             .or_else(|| {
                 f.get("LABEL")
                     .filter(|l| !l.is_empty())
@@ -5247,10 +5260,12 @@ fn block_devices_from_lsblk(text: &str, mounts: &[MountEntry], probe: bool) -> V
 struct Drive {
     path: PathBuf,
     name: String,
-    /// `/dev/sdXN`; `None` only for the root filesystem, which is never offered for
-    /// mount/unmount.
+    /// `/dev/sdXN`; `None` only if `lsblk` could not identify the backing device (the root
+    /// filesystem is never offered for mount/unmount regardless).
     device: Option<String>,
-    /// Key its custom name is stored under (`None` for the root filesystem).
+    /// Key its custom name is stored under in `[drive-names]` (`None` only if `device` is,
+    /// since they are learned together). The root filesystem gets one too, so it can be
+    /// renamed with F2 like any other drive.
     key: Option<String>,
     mounted: bool,
     /// Whether a Mount can be attempted (always `true` once mounted).
@@ -5274,7 +5289,9 @@ fn drives() -> Vec<Drive> {
 fn drives_with(probe: bool) -> Vec<Drive> {
     let mut drives = vec![Drive {
         path: PathBuf::from("/"),
-        name: "File System".to_owned(),
+        // Windows-style default; overwritten below with the alias-aware name lsblk computes
+        // once the root filesystem's backing device (and so its rename key) is identified.
+        name: "D:".to_owned(),
         device: None,
         key: None,
         mounted: true,
@@ -5313,11 +5330,11 @@ fn drives_with(probe: bool) -> Vec<Drive> {
     for bd in list_block_devices(&mounts, probe) {
         match bd.mountpoint {
             Some(mp) if seen.contains(&mp) => {
-                // Already listed from the mount table (named after its mount-point folder):
-                // learn which device it is and give it the same name it had while unmounted.
-                if mp != Path::new("/")
-                    && let Some(d) = drives.iter_mut().find(|d| d.path == mp)
-                {
+                // Already listed from the mount table (named after its mount-point folder),
+                // or seeded as the root filesystem above: learn which device it is and give
+                // it the same alias-aware name lsblk computed (including the Windows-style
+                // "C:" / "D:" default for `/boot` and `/`), so it can also be renamed with F2.
+                if let Some(d) = drives.iter_mut().find(|d| d.path == mp) {
                     d.device = Some(bd.path);
                     d.key = Some(bd.key);
                     d.name = bd.label;

@@ -951,7 +951,7 @@ impl Default for ExplorerState {
             nav_icon_size: 18.0,
             search_app_data: false,
             search_active: false,
-            this_pc_expanded: true,
+            this_pc_expanded: false,
             drive_poll_secs: 10,
             host_status: None,
             ribbon_mode: RibbonMode::Expanded,

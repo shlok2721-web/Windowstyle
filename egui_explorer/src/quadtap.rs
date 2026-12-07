@@ -16,6 +16,12 @@
 //!   - `MULTI_HOLD` (2 s) or longer, and that file is already part of a multi-selection:
 //!     the whole selection.
 //!
+//! The confirmation fires the moment the hold reaches `HOLD_MIN`, while the fingers are
+//! still down -- releasing early still cancels it (see `read_node`'s `value == 1` arm,
+//! which starts a timer thread for exactly this), but the user never has to lift their
+//! fingers to see the dialog. `ACTIVE_FIRED` makes sure a single continuous press can only
+//! ever queue one pending delete, however long it is then held for afterwards.
+//!
 //! Reading `/dev/input/event*` needs permission: the user must be in the `input` group
 //! (`sudo usermod -aG input $USER`, then log out and in). Without it this silently does
 //! nothing except print one line to stderr.
@@ -44,6 +50,10 @@ static LAST_DELETE_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_DELETE_HELD_MS: AtomicU64 = AtomicU64::new(0);
 /// Wall-clock milliseconds when the current four-finger press began, 0 when fingers are up.
 static ACTIVE_SINCE_MS: AtomicU64 = AtomicU64::new(0);
+/// Whether the current press (the one timestamped by `ACTIVE_SINCE_MS`) has already queued
+/// its pending delete, so it cannot queue a second one if the fingers stay down past
+/// `MULTI_HOLD` or get released afterwards. Cleared when a new press begins.
+static ACTIVE_FIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static START: Once = Once::new();
 
 fn now_ms() -> u64 {
@@ -67,6 +77,23 @@ pub fn consume_delete() -> Option<Duration> {
     Some(Duration::from_millis(
         LAST_DELETE_HELD_MS.swap(0, Ordering::Relaxed),
     ))
+}
+
+/// Queue a pending delete held for `held_ms`, unless the current press already queued one.
+/// Shared by the `HOLD_MIN` timer thread (fires while the fingers are still down) and the
+/// release handler (a fallback in case the timer thread got scheduled late). Returns whether
+/// it actually queued one.
+fn fire_once(held_ms: u64, ctx: &egui::Context) -> bool {
+    if ACTIVE_FIRED
+        .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return false; // this press already queued its one delete.
+    }
+    LAST_DELETE_HELD_MS.store(held_ms, Ordering::Relaxed);
+    LAST_DELETE_MS.store(now_ms(), Ordering::Relaxed);
+    ctx.request_repaint();
+    true
 }
 
 /// Start the reader threads once (cheap to call every frame).
@@ -140,19 +167,30 @@ fn read_node(path: &str, ctx: &egui::Context) {
         }
         match value {
             1 => {
-                // Fingers landed: start timing this press.
-                ACTIVE_SINCE_MS.store(now_ms(), Ordering::Relaxed);
+                // Fingers landed: start timing this press, and arm a timer that fires the
+                // instant it's held long enough -- the user should see the confirmation
+                // dialog without having to lift their fingers first.
+                let since = now_ms();
+                ACTIVE_SINCE_MS.store(since, Ordering::Relaxed);
+                ACTIVE_FIRED.store(false, Ordering::Relaxed);
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(HOLD_MIN);
+                    fire_once(since, HOLD_MIN.as_millis() as u64, &ctx);
+                });
             }
             0 => {
                 let since = ACTIVE_SINCE_MS.swap(0, Ordering::Relaxed);
                 if since != 0 {
                     let held_ms = now_ms().saturating_sub(since);
                     if held_ms >= HOLD_MIN.as_millis() as u64 {
-                        LAST_DELETE_HELD_MS.store(held_ms, Ordering::Relaxed);
-                        LAST_DELETE_MS.store(now_ms(), Ordering::Relaxed);
-                        ctx.request_repaint();
+                        // Normally the HOLD_MIN timer above has already fired by the time
+                        // fingers come up; this only catches a timer thread that was
+                        // scheduled late, using the fuller duration now that it's known.
+                        fire_once(since, held_ms, &ctx);
                     }
                     // Shorter than HOLD_MIN: an accidental brush, ignored.
+                    ACTIVE_FIRED.store(false, Ordering::Relaxed);
                 }
             }
             _ => {}
