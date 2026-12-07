@@ -275,6 +275,8 @@ pub enum GroupKey {
     DateModified,
     Type,
     Size,
+    /// This PC only (not offered in menus): "Folders" on top, "Devices and drives" below.
+    ThisPc,
 }
 
 impl GroupKey {
@@ -292,6 +294,7 @@ impl GroupKey {
             GroupKey::DateModified => "Date modified",
             GroupKey::Type => "Type",
             GroupKey::Size => "Size",
+            GroupKey::ThisPc => "This PC",
         }
     }
 }
@@ -810,6 +813,8 @@ pub struct ExplorerState {
     pub folders_first: bool,
     /// View settings parked while the Quick access history view is on screen.
     history_stash: Option<Box<ViewStash>>,
+    /// View settings parked while the This PC overview is on screen.
+    this_pc_stash: Option<Box<ViewStash>>,
     /// Narrows the listing to folders or files (set only while the history panes are drawn).
     pub scope: ListScope,
     /// Quick access only: cell size override for the folder grid (so 8 columns always fit).
@@ -924,6 +929,7 @@ impl Default for ExplorerState {
             ],
             folders_first: true,
             history_stash: None,
+            this_pc_stash: None,
             scope: ListScope::All,
             qa_cell: None,
             selection: HashSet::new(),
@@ -1045,6 +1051,35 @@ impl ExplorerState {
         }
     }
 
+    /// This PC is shown as Windows does: tiles, with "Folders" and "Devices and drives"
+    /// groups. The folder's own view, sort and grouping come back when leaving.
+    fn enter_this_pc_view(&mut self) {
+        self.this_pc_stash = Some(Box::new(ViewStash {
+            view: self.view,
+            sort_key: self.sort_key,
+            sort_order: self.sort_order,
+            group: self.group,
+            folders_first: self.folders_first,
+            columns: self.columns.clone(),
+        }));
+        self.view = ViewMode::Tiles;
+        self.sort_key = SortKey::Name;
+        self.sort_order = SortOrder::Ascending;
+        self.group = GroupKey::ThisPc;
+        self.folders_first = false;
+    }
+
+    fn restore_this_pc_view(&mut self) {
+        if let Some(stash) = self.this_pc_stash.take() {
+            self.view = stash.view;
+            self.sort_key = stash.sort_key;
+            self.sort_order = stash.sort_order;
+            self.group = stash.group;
+            self.folders_first = stash.folders_first;
+            self.columns = stash.columns;
+        }
+    }
+
     /// Tell the UI which folder is now displayed and what it contains.
     /// Maintains the Back/Forward history automatically.
     pub fn set_location(&mut self, path: impl Into<PathBuf>, entries: Vec<Entry>) {
@@ -1054,7 +1089,17 @@ impl ExplorerState {
             self.history.push(path.clone());
             self.history_cursor = self.history.len() - 1;
         }
+        // Leave This PC before the Quick access switch and enter it after, so the two
+        // stashes never capture each other's temporary view.
+        let to_pc = path == Path::new(THIS_PC_LOCATION);
+        let from_pc = self.location == Path::new(THIS_PC_LOCATION);
+        if from_pc && !to_pc {
+            self.restore_this_pc_view();
+        }
         self.switch_history_view(&path);
+        if to_pc && !from_pc {
+            self.enter_this_pc_view();
+        }
         self.title = if path == Path::new(THIS_PC_LOCATION) {
             "This PC".to_owned()
         } else if path == Path::new(QUICK_ACCESS_LOCATION) {
@@ -1395,7 +1440,9 @@ impl ExplorerState {
         } else {
             self.group
         };
-        let desc = key != GroupKey::None && self.sort_order == SortOrder::Descending;
+        let desc = key != GroupKey::None
+            && key != GroupKey::ThisPc
+            && self.sort_order == SortOrder::Descending;
         // Date grouping is the only view-derived value whose labels age with wall
         // time; avoid clock reads for all other grouping modes.
         let now = if key == GroupKey::DateModified {
@@ -2142,6 +2189,7 @@ pub(crate) fn group_rank(label: &str, key: GroupKey) -> (usize, String) {
             DATE.iter().position(|s| *s == label).unwrap_or(99),
             String::new(),
         ),
+        GroupKey::ThisPc => (usize::from(label != "Folders"), String::new()),
         _ => (0, label.to_lowercase()),
     }
 }
@@ -2282,6 +2330,10 @@ pub fn group_label(e: &Entry, key: GroupKey, now: SystemTime) -> String {
             }
         }
         GroupKey::Type => e.type_name.clone(),
+        GroupKey::ThisPc => match e.kind {
+            EntryKind::Drive => "Devices and drives".into(),
+            _ => "Folders".into(),
+        },
         GroupKey::Size => {
             if e.is_dir() {
                 return "Unspecified".into();

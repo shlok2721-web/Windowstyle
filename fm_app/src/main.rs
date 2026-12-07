@@ -4651,6 +4651,8 @@ fn folder_view_from_state(state: &ExplorerState) -> FolderView {
             egui_explorer::GroupKey::DateModified => SavedGroupKey::DateModified,
             egui_explorer::GroupKey::Type => SavedGroupKey::Type,
             egui_explorer::GroupKey::Size => SavedGroupKey::Size,
+            // This PC's own grouping is temporary and never remembered.
+            egui_explorer::GroupKey::ThisPc => SavedGroupKey::None,
         },
     }
 }
@@ -5385,8 +5387,32 @@ fn this_pc_entries() -> Vec<Entry> {
     this_pc_entries_from(drives())
 }
 
+/// The six user folders shown at the top of This PC (Windows order), each with its own icon.
+/// A folder the desktop has not configured falls back to `~/<Name>`.
+fn this_pc_folder_entries() -> Vec<Entry> {
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+    [
+        (dirs::desktop_dir(), "Desktop", Icon::FolderDesktop),
+        (dirs::document_dir(), "Documents", Icon::FolderDocuments),
+        (dirs::download_dir(), "Downloads", Icon::FolderDownloads),
+        (dirs::audio_dir(), "Music", Icon::FolderMusic),
+        (dirs::picture_dir(), "Pictures", Icon::FolderPictures),
+        (dirs::video_dir(), "Videos", Icon::FolderVideos),
+    ]
+    .into_iter()
+    .map(|(dir, label, icon)| {
+        let mut e = Entry::new(dir.unwrap_or_else(|| home.join(label)), EntryKind::Folder);
+        e.name = label.to_owned();
+        e.name_lc = label.to_lowercase();
+        e.icon = Some(icon);
+        e
+    })
+    .collect()
+}
+
 fn this_pc_entries_from(list: Vec<Drive>) -> Vec<Entry> {
-    list.into_iter()
+    let drives = list
+        .into_iter()
         .map(|d| {
             let mut e = Entry::new(&d.path, EntryKind::Drive);
             e.name = d.name;
@@ -5406,7 +5432,10 @@ fn this_pc_entries_from(list: Vec<Drive>) -> Vec<Entry> {
             });
             e
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let mut entries = this_pc_folder_entries();
+    entries.extend(drives);
+    entries
 }
 
 fn build_nav(user_pins: &[PathBuf], this_pc_expanded: bool) -> Vec<NavNode> {

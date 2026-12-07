@@ -3,7 +3,7 @@
 //! type-ahead find, drag & drop and context menus.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::epaint::StrokeKind;
@@ -400,6 +400,9 @@ fn grid_of(st: &ExplorerState, v: ViewMode) -> Option<Grid> {
     if let (Some((w, h)), ViewMode::LargeIcons) = (st.qa_cell, v) {
         g.cell = vec2(w, h);
         g.icon = (w - 14.0).clamp(40.0, 96.0);
+    }
+    if v == ViewMode::Tiles && st.location == Path::new(THIS_PC_LOCATION) {
+        g.cell = vec2(330.0, 68.0);
     }
     Some(g)
 }
@@ -1872,12 +1875,21 @@ fn paint_item(
             paint_icon_or_thumb(&p, e, icon_r);
             let tx = r.left() + g.icon + 12.0;
             let w = r.right() - tx - 6.0;
+            let this_pc_folder = st.location == Path::new(THIS_PC_LOCATION)
+                && e.kind == EntryKind::Folder;
             if !skip_name {
                 let gl = fit(&p, name, font.clone(), colors::text(), w, 1, false);
-                p.galley(pos2(tx, r.top() + 4.0), gl, colors::text());
+                let y = if this_pc_folder {
+                    r.center().y - gl.size().y / 2.0
+                } else {
+                    r.top() + 4.0
+                };
+                p.galley(pos2(tx, y), gl, colors::text());
             }
-            if let (EntryKind::Drive, Some((total, free))) = (e.kind, e.space) {
-                let bar = Rect::from_min_size(pos2(tx, r.top() + 23.0), vec2(w.min(150.0), 12.0));
+            if this_pc_folder {
+                // Windows lists the user folders by name only.
+            } else if let (EntryKind::Drive, Some((total, free))) = (e.kind, e.space) {
+                let bar = Rect::from_min_size(pos2(tx, r.top() + 23.0), vec2(w.min(240.0), 12.0));
                 let used = if total > 0 {
                     1.0 - free as f32 / total as f32
                 } else {
