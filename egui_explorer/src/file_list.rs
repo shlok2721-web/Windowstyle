@@ -402,8 +402,8 @@ fn grid_of(st: &ExplorerState, v: ViewMode) -> Option<Grid> {
         g.icon = (w - 14.0).clamp(40.0, 96.0);
     }
     if v == ViewMode::Tiles && st.location == Path::new(THIS_PC_LOCATION) {
-        g.cell = vec2(340.0, 78.0);
-        g.icon = 58.0;
+        g.cell = vec2(364.0, 92.0);
+        g.icon = 72.0;
     }
     Some(g)
 }
@@ -1881,7 +1881,7 @@ fn paint_item(
             let this_pc_folder = this_pc && e.kind == EntryKind::Folder;
             // (name y, bar y, bar height, caption y) inside the tile.
             let (name_dy, bar_dy, bar_h, cap_dy) = if this_pc {
-                (9.0, 31.0, 18.0, 53.0)
+                (16.0, 38.0, 18.0, 60.0)
             } else {
                 (4.0, 23.0, 12.0, 38.0)
             };
