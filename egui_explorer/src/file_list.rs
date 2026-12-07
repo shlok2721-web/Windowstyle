@@ -402,7 +402,8 @@ fn grid_of(st: &ExplorerState, v: ViewMode) -> Option<Grid> {
         g.icon = (w - 14.0).clamp(40.0, 96.0);
     }
     if v == ViewMode::Tiles && st.location == Path::new(THIS_PC_LOCATION) {
-        g.cell = vec2(330.0, 68.0);
+        g.cell = vec2(340.0, 78.0);
+        g.icon = 58.0;
     }
     Some(g)
 }
@@ -1255,9 +1256,10 @@ fn draw_content(
             } else {
                 None
             };
-            let want_delete = quad_delete_held.is_some()
+            let want_delete = (quad_delete_held.is_some()
                 || gesture_fingers.is_some_and(|n| n >= 4)
-                || (middle && mods.ctrl && mods.shift);
+                || (middle && mods.ctrl && mods.shift))
+                && st.location != Path::new(THIS_PC_LOCATION);
             let want_copy = !want_delete && (gesture_fingers == Some(3) || middle);
             if want_delete {
                 // Landing on an item that's already part of a multi-selection deletes the
@@ -1875,21 +1877,27 @@ fn paint_item(
             paint_icon_or_thumb(&p, e, icon_r);
             let tx = r.left() + g.icon + 12.0;
             let w = r.right() - tx - 6.0;
-            let this_pc_folder = st.location == Path::new(THIS_PC_LOCATION)
-                && e.kind == EntryKind::Folder;
+            let this_pc = st.location == Path::new(THIS_PC_LOCATION);
+            let this_pc_folder = this_pc && e.kind == EntryKind::Folder;
+            // (name y, bar y, bar height, caption y) inside the tile.
+            let (name_dy, bar_dy, bar_h, cap_dy) = if this_pc {
+                (9.0, 31.0, 18.0, 53.0)
+            } else {
+                (4.0, 23.0, 12.0, 38.0)
+            };
             if !skip_name {
                 let gl = fit(&p, name, font.clone(), colors::text(), w, 1, false);
                 let y = if this_pc_folder {
                     r.center().y - gl.size().y / 2.0
                 } else {
-                    r.top() + 4.0
+                    r.top() + name_dy
                 };
                 p.galley(pos2(tx, y), gl, colors::text());
             }
             if this_pc_folder {
                 // Windows lists the user folders by name only.
             } else if let (EntryKind::Drive, Some((total, free))) = (e.kind, e.space) {
-                let bar = Rect::from_min_size(pos2(tx, r.top() + 23.0), vec2(w.min(240.0), 12.0));
+                let bar = Rect::from_min_size(pos2(tx, r.top() + bar_dy), vec2(w.min(240.0), bar_h));
                 let used = if total > 0 {
                     1.0 - free as f32 / total as f32
                 } else {
@@ -1922,7 +1930,7 @@ fn paint_item(
                 );
                 let t = format!("{} free of {}", format_size(free), format_size(total));
                 let gl = fit(&p, &t, small.clone(), colors::text_secondary(), w, 1, false);
-                p.galley(pos2(tx, r.top() + 38.0), gl, colors::text_secondary());
+                p.galley(pos2(tx, r.top() + cap_dy), gl, colors::text_secondary());
             } else {
                 let gl = fit(
                     &p,

@@ -6,9 +6,9 @@
 //! `/dev/input/event*` node in a background thread and times how long a four-finger press
 //! is held:
 //!
-//! - shorter than `HOLD_MIN` (600 ms): ignored. A brief, accidental brush of four fingers
+//! - shorter than `HOLD_MIN` (1.2 s): ignored. A brief, accidental brush of four fingers
 //!   must not do anything.
-//! - `HOLD_MIN` (600 ms) or longer: a delete. This always asks for confirmation first (the
+//! - `HOLD_MIN` (1.2 s) of an uninterrupted press of exactly four fingers: a delete. This always asks for confirmation first (the
 //!   file list's normal delete-confirmation dialog), so nothing is destroyed just by
 //!   crossing the threshold. The hold's length only changes what the confirmed delete
 //!   applies to once the user confirms it:
@@ -36,7 +36,7 @@ const EV_KEY: u16 = 0x01;
 const BTN_TOOL_QUADTAP: u16 = 0x14f;
 
 /// Below this, a four-finger press is too short to be deliberate and is ignored entirely.
-const HOLD_MIN: Duration = Duration::from_millis(600);
+const HOLD_MIN: Duration = Duration::from_millis(1200);
 /// At or above this, a confirmed delete applies to the whole current multi-selection
 /// instead of just the one file under the fingers.
 pub const MULTI_HOLD: Duration = Duration::from_millis(2000);
@@ -176,20 +176,20 @@ fn read_node(path: &str, ctx: &egui::Context) {
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(HOLD_MIN);
-                    fire_once(since, &ctx);
+                    // Only if this very press is still going: lifting any finger (four
+                    // becomes three, two, ...) or lifting all of them clears
+                    // `ACTIVE_SINCE_MS`, which abandons the delete.
+                    if ACTIVE_SINCE_MS.load(Ordering::Relaxed) == since {
+                        fire_once(HOLD_MIN.as_millis() as u64, &ctx);
+                    }
                 });
             }
             0 => {
                 let since = ACTIVE_SINCE_MS.swap(0, Ordering::Relaxed);
                 if since != 0 {
-                    let held_ms = now_ms().saturating_sub(since);
-                    if held_ms >= HOLD_MIN.as_millis() as u64 {
-                        // Normally the HOLD_MIN timer above has already fired by the time
-                        // fingers come up; this only catches a timer thread that was
-                        // scheduled late, using the fuller duration now that it's known.
-                        fire_once(since, &ctx);
-                    }
-                    // Shorter than HOLD_MIN: an accidental brush, ignored.
+                    // Fingers came off (all of them, or down to three/two): the press is
+                    // over. Released before HOLD_MIN it was an accidental touch and does
+                    // nothing; a delete that already fired stays valid for the dialog.
                     ACTIVE_FIRED.store(false, Ordering::Relaxed);
                 }
             }
