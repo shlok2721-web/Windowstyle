@@ -17,6 +17,29 @@ use serde::{Deserialize, Serialize};
 pub const CURRENT_VERSION: u32 = 2;
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
+/// Written at the top of settings.toml so the distinction from session.toml is visible
+/// right in the file, not just in this crate's docs.
+const SETTINGS_FILE_HEADER: &str = "\
+# This file holds your permanent preferences. It only changes when you change it
+# yourself: by hand, or through an explicit action in the app (a toggle, renaming a
+# drive, and so on). Edit THIS file for anything you want to stick.
+#
+# What the app remembers on its own just from browsing (the last-used layout/ribbon
+# state when \"remember\" is on, and per-folder views) lives in session.toml instead,
+# next to this file. Don't look there for a setting you changed by hand — it belongs
+# here.
+
+";
+
+/// Written at the top of session.toml for the same reason as `SETTINGS_FILE_HEADER`.
+const SESSION_FILE_HEADER: &str = "\
+# The app writes this file on its own while you browse (remembered layout/ribbon
+# state, per-folder views). Don't edit it by hand: the app can overwrite or drop
+# anything you put here. For a preference you want to keep for good, edit
+# settings.toml instead, next to this file.
+
+";
+
 /// Declares a string-serialised enum with a lenient, never-failing parser.
 ///
 /// Serializing directly as `&str` avoids allocating a temporary `String` for
@@ -105,6 +128,10 @@ fn default_thumbnail_edge() -> u32 {
 
 fn default_navigation_icon_size() -> u32 {
     18
+}
+
+fn default_item_check_box_size() -> u32 {
+    14
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -215,6 +242,13 @@ pub struct ShowSettings {
     pub hidden_items: bool,
     pub file_name_extensions: bool,
     pub item_check_boxes: bool,
+    /// Side length in pixels of the selection check box drawn over each item
+    /// (`item-check-box-size = 18` in settings.toml). The consumer clamps it to 10..=28.
+    #[serde(
+        default = "default_item_check_box_size",
+        rename = "item-check-box-size"
+    )]
+    pub item_check_box_size: u32,
     pub nav_pane: bool,
     pub preview_pane: bool,
     pub details_pane: bool,
@@ -224,6 +258,7 @@ impl Default for ShowSettings {
         Self {
             hidden_items: false,
             file_name_extensions: true,
+            item_check_box_size: default_item_check_box_size(),
             item_check_boxes: false,
             nav_pane: true,
             preview_pane: false,
@@ -410,7 +445,8 @@ impl Settings {
         Ok(settings)
     }
     pub fn to_toml(&self) -> Result<String, SettingsError> {
-        toml::to_string_pretty(self).map_err(SettingsError::Serialize)
+        let body = toml::to_string_pretty(self).map_err(SettingsError::Serialize)?;
+        Ok(format!("{SETTINGS_FILE_HEADER}{body}"))
     }
 
     /// Load from `path`. A missing file is not an error (returns defaults).
@@ -505,8 +541,8 @@ impl Session {
 
     /// Atomic save; unchanged content is not rewritten.
     pub fn save(&self, path: &Path) -> Result<(), SettingsError> {
-        let text = toml::to_string_pretty(self).map_err(SettingsError::Serialize)?;
-        atomic_write(path, &text)
+        let body = toml::to_string_pretty(self).map_err(SettingsError::Serialize)?;
+        atomic_write(path, &format!("{SESSION_FILE_HEADER}{body}"))
     }
 
     pub fn folder_view(&self, folder: &Path) -> Option<&FolderView> {

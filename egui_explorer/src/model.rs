@@ -151,9 +151,9 @@ impl Entry {
 }
 
 /// Suffixes recognised as archives / compressed files, longest compound suffixes first.
-const ARCHIVE_SUFFIXES: [&str; 17] = [
+const ARCHIVE_SUFFIXES: [&str; 20] = [
     ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".txz", ".tbz2", ".tbz", ".tzst", ".tar",
-    ".zip", ".7z", ".rar", ".gz", ".xz", ".bz2", ".zst",
+    ".zip", ".7z", ".rar", ".gz", ".xz", ".bz2", ".zst", ".lz4", ".z", ".br",
 ];
 
 /// The file name without its archive suffix (`"a.tar.gz"` -> `"a"`), or `None` when `name`
@@ -845,6 +845,9 @@ pub struct ExplorerState {
     pub show_preview_pane: bool,
     pub show_details_pane: bool,
     pub item_check_boxes: bool,
+    /// Side length (px) of the selection check box drawn over each item. Host-supplied
+    /// from settings (`item-check-box-size` in settings.toml); the consumer clamps it.
+    pub item_check_box_size: f32,
     pub show_extensions: bool,
     pub show_hidden: bool,
     /// On-demand image/video thumbnails while browsing.
@@ -950,6 +953,7 @@ impl Default for ExplorerState {
             show_preview_pane: false,
             show_details_pane: false,
             item_check_boxes: false,
+            item_check_box_size: 14.0,
             show_extensions: true,
             show_hidden: false,
             thumbnails_enabled: true,

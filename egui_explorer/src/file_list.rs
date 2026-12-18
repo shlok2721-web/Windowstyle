@@ -848,7 +848,7 @@ fn details_header(ui: &mut Ui, st: &ExplorerState, width: f32, acts: &mut Vec<Ac
             );
         } else {
             let off = if st.item_check_boxes && col.key == SortKey::Name {
-                18.0
+                checkbox_size(st) + 4.0
             } else {
                 0.0
             };
@@ -882,8 +882,8 @@ fn details_header(ui: &mut Ui, st: &ExplorerState, width: f32, acts: &mut Vec<Ac
         // select-all check box (Name column header, only with item check boxes on)
         let mut all_clicked = false;
         if st.item_check_boxes && col.key == SortKey::Name {
-            let br =
-                Rect::from_center_size(pos2(r.left() + 12.0, r.center().y + 1.0), vec2(14.0, 14.0));
+            let size = checkbox_size(st);
+            let br = Rect::from_center_size(pos2(r.left() + 12.0, r.center().y + 1.0), vec2(size, size));
             let total = st.visible_count();
             let all = total > 0 && st.selection.len() >= total;
             p.rect_filled(br, CornerRadius::ZERO, colors::field_bg());
@@ -1195,7 +1195,7 @@ fn draw_content(
         // check box (registered after the cell so it wins the click)
         let mut box_clicked = false;
         if st.item_check_boxes {
-            let br = check_rect(st.view, grid, r);
+            let br = check_rect(st.view, grid, r, checkbox_size(st));
             let cb = ui.interact(br, id.with("cb"), Sense::click());
             box_clicked = cb.clicked();
         }
@@ -1593,23 +1593,34 @@ fn fit(
     painter.layout_job(job)
 }
 
-fn check_rect(view: ViewMode, grid: Option<Grid>, r: Rect) -> Rect {
+/// Side length (px) of the selection check box, clamped to a sane range even if
+/// settings.toml holds something silly.
+fn checkbox_size(st: &ExplorerState) -> f32 {
+    st.item_check_box_size.clamp(10.0, 28.0)
+}
+
+fn check_rect(view: ViewMode, grid: Option<Grid>, r: Rect, size: f32) -> Rect {
     match (view, grid) {
         (ViewMode::Details | ViewMode::List, _) => {
-            Rect::from_center_size(pos2(r.left() + 12.0, r.center().y), vec2(14.0, 14.0))
+            Rect::from_center_size(pos2(r.left() + 12.0, r.center().y), vec2(size, size))
         }
         (_, Some(g)) if g.inline => {
-            Rect::from_center_size(pos2(r.left() + 12.0, r.center().y), vec2(14.0, 14.0))
+            Rect::from_center_size(pos2(r.left() + 12.0, r.center().y), vec2(size, size))
         }
         (ViewMode::Content, _) => {
-            Rect::from_center_size(pos2(r.left() + 12.0, r.top() + 12.0), vec2(14.0, 14.0))
+            Rect::from_center_size(pos2(r.left() + 12.0, r.top() + 12.0), vec2(size, size))
         }
-        _ => Rect::from_center_size(pos2(r.left() + 12.0, r.top() + 12.0), vec2(14.0, 14.0)),
+        _ => Rect::from_center_size(pos2(r.left() + 12.0, r.top() + 12.0), vec2(size, size)),
     }
 }
 
 fn name_rect(st: &ExplorerState, grid: Option<Grid>, r: Rect) -> Rect {
-    let cb = if st.item_check_boxes { 18.0 } else { 0.0 };
+    // 4px of padding past the box itself, same relationship the fixed 18.0 (14 + 4) had.
+    let cb = if st.item_check_boxes {
+        checkbox_size(st) + 4.0
+    } else {
+        0.0
+    };
     match (st.view, grid) {
         (ViewMode::Details, _) => {
             let w = st
@@ -1700,7 +1711,7 @@ fn paint_item(
 
     // check box
     if f.check_visible {
-        let b = check_rect(st.view, grid, r);
+        let b = check_rect(st.view, grid, r, checkbox_size(st));
         painter.rect_filled(b, CornerRadius::ZERO, colors::field_bg());
         painter.rect_stroke(
             b,

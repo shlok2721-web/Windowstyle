@@ -1730,7 +1730,11 @@ impl AppCore {
                     );
                     ui.add_space(2.0);
 
-                    let list: Vec<open_with::AppEntry> = if dialog.show_all {
+                    let query = dialog.search.trim().to_lowercase();
+                    // Typing a search searches every installed app, not just the handful
+                    // registered for this file type, so search works without first having
+                    // to click "More apps…" to expand the list.
+                    let list: Vec<open_with::AppEntry> = if dialog.show_all || !query.is_empty() {
                         dialog.apps.clone()
                     } else {
                         open_with::handlers_for(&dialog.apps, &mime)
@@ -1738,7 +1742,6 @@ impl AppCore {
                             .cloned()
                             .collect()
                     };
-                    let query = dialog.search.trim().to_lowercase();
                     let list: Vec<open_with::AppEntry> = if query.is_empty() {
                         list
                     } else {
@@ -2154,38 +2157,67 @@ impl AppCore {
             self.sys_clipboard = arboard::Clipboard::new().ok();
         }
         // The system clipboard wins when it holds files: another program (wl-copy, another
-        // file manager) may have replaced what was copied here. Our own copies are published
-        // there too, so identical contents keep the in-app entry (and its cut flag).
-        let external = self.sys_clipboard.as_mut().and_then(|clipboard| {
-            let list = clipboard
+        // file manager, a browser) may have replaced what was copied here. Our own copies
+        // are published there too, so identical contents keep the in-app entry (and its cut
+        // flag). Critically, this also covers the case where the system clipboard now holds
+        // something that *isn't* a file list at all (plain text, an image): that still means
+        // another app copied over whatever this one copied, so the stale in-app entry must
+        // not be handed back as if nothing had changed.
+        enum Found {
+            /// Pasteable as files, either directly or via a saved temp file.
+            Files(Vec<PathBuf>),
+            /// The clipboard holds something new, but not files (e.g. plain text that
+            /// isn't a path list). `Command::Paste` falls back to
+            /// `paste_clipboard_text_as_file` for this case.
+            NotFiles,
+            /// Nothing could be read from the system clipboard right now (no backend, or a
+            /// backend that is briefly empty); keep trusting our own record.
+            Unreadable,
+        }
+        let found = self.sys_clipboard.as_mut().map_or(Found::Unreadable, |clipboard| {
+            if let Some(paths) = clipboard
                 .get()
                 .file_list()
                 .ok()
-                .filter(|paths| !paths.is_empty());
-            list.or_else(|| {
-                let text = clipboard.get_text().ok()?;
-                let paths = paths_from_clipboard_text(&text);
-                (!paths.is_empty()).then_some(paths)
-            })
-            .or_else(|| {
-                // Screenshot tools (grim, grimshot...) piped through `wl-copy` put raw
-                // image bytes on the clipboard with no file list and no text, so without
-                // this there is nothing here to paste. Save the bytes to a temp PNG and
-                // let the normal paste-as-copy path take it from there.
-                let image = clipboard.get_image().ok()?;
-                save_clipboard_image(image).map(|path| vec![path])
-            })
-        });
-        if let Some(paths) = external {
-            if let Some(entry) = self.clipboard.as_ref()
-                && entry.0 == paths
+                .filter(|paths| !paths.is_empty())
             {
-                return Some(entry.clone());
+                return Found::Files(paths);
             }
-            self.clipboard = None;
-            return Some((paths, false));
+            if let Some(text) = clipboard.get_text().ok().filter(|t| !t.trim().is_empty()) {
+                let paths = paths_from_clipboard_text(&text);
+                return if paths.is_empty() {
+                    Found::NotFiles
+                } else {
+                    Found::Files(paths)
+                };
+            }
+            // Screenshot tools (grim, grimshot...) piped through `wl-copy` put raw image
+            // bytes on the clipboard with no file list and no text. Save the bytes to a
+            // temp PNG and let the normal paste-as-copy path take it from there.
+            if let Ok(image) = clipboard.get_image() {
+                return match save_clipboard_image(image) {
+                    Some(path) => Found::Files(vec![path]),
+                    None => Found::Unreadable,
+                };
+            }
+            Found::Unreadable
+        });
+        match found {
+            Found::Files(paths) => {
+                if let Some(entry) = self.clipboard.as_ref()
+                    && entry.0 == paths
+                {
+                    return Some(entry.clone());
+                }
+                self.clipboard = None;
+                Some((paths, false))
+            }
+            Found::NotFiles => {
+                self.clipboard = None;
+                None
+            }
+            Found::Unreadable => self.clipboard.clone(),
         }
-        self.clipboard.clone()
     }
 
     /// Fallback for `Command::Paste` when `clipboard_paths` found neither files nor a
@@ -4720,6 +4752,7 @@ fn load_settings_into_state(state: &mut ExplorerState, settings: &Settings) {
     state.show_hidden = settings.show.hidden_items;
     state.show_extensions = settings.show.file_name_extensions;
     state.item_check_boxes = settings.show.item_check_boxes;
+    state.item_check_box_size = settings.show.item_check_box_size.clamp(10, 28) as f32;
     state.show_nav_pane = settings.show.nav_pane;
     state.show_preview_pane = settings.show.preview_pane;
     state.show_details_pane = settings.show.details_pane;
@@ -5537,12 +5570,32 @@ fn compress_job(
                         .arg(&archive)
                         .arg(name);
                 }
-                (None, _) => {
+                // No password: prefer the real `zip` tool when it is installed (unchanged
+                // behaviour), but fall back to 7-Zip when it is not, instead of always
+                // shelling out to `zip` and failing on systems that only have 7-Zip.
+                (None, _) if tool_exists("zip") => {
                     cmd = Proc::new("zip");
                     cmd.arg("-r")
                         .arg(format!("-{level}"))
                         .arg(&archive)
                         .arg(name);
+                }
+                (None, Some(sz)) => {
+                    cmd = Proc::new(sz);
+                    cmd.arg("a")
+                        .arg("-tzip")
+                        .arg(format!("-mx={level}"))
+                        .arg("-bd")
+                        .arg("--")
+                        .arg(&archive)
+                        .arg(name);
+                }
+                (None, None) => {
+                    outcome.status = Some(
+                        "Neither zip nor 7-Zip (7z / 7zz / 7za) is installed, so .zip archives cannot be created."
+                            .into(),
+                    );
+                    break;
                 }
             },
             CompressFormat::SevenZip => {
@@ -6575,27 +6628,57 @@ fn extract_archive(
         .unwrap_or(&name)
         .to_owned();
 
-    // A lone compressed file (file.txt.gz), as opposed to a tar archive.
-    let single = [
-        (".gz", "gzip"),
-        (".xz", "xz"),
-        (".bz2", "bzip2"),
-        (".zst", "zstd"),
-    ]
-    .into_iter()
-    .find(|&(ext, _)| lower.ends_with(ext) && !lower.ends_with(&format!(".tar{ext}")));
-    if let Some((_, program)) = single {
-        if !tool_exists(program) {
-            return Err(fail(format!("{program} is not installed")));
-        }
+    // A lone compressed file (file.txt.gz), as opposed to a tar archive. Each extension
+    // below lists its decompressors in order of preference, so whichever one is actually
+    // installed gets used instead of only ever trying a single hard-coded name.
+    let single: Option<(&str, &[&str])> = if lower.ends_with(".tar.gz") || lower.ends_with(".tgz")
+    {
+        None
+    } else if lower.ends_with(".gz") {
+        Some((".gz", &["gunzip", "gzip"]))
+    } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
+        None
+    } else if lower.ends_with(".xz") {
+        Some((".xz", &["unxz", "xz"]))
+    } else if lower.ends_with(".tar.bz2") || lower.ends_with(".tbz2") || lower.ends_with(".tbz") {
+        None
+    } else if lower.ends_with(".bz2") {
+        Some((".bz2", &["bunzip2", "bzip2"]))
+    } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
+        None
+    } else if lower.ends_with(".zst") {
+        Some((".zst", &["unzstd", "zstd"]))
+    } else if lower.ends_with(".lz4") {
+        Some((".lz4", &["unlz4", "lz4"]))
+    } else if lower.ends_with(".tar.z") || lower.ends_with(".taz") {
+        None
+    } else if lower.ends_with(".z") {
+        // `gzip`/`gunzip` understand the old .Z (compress) format too, so they stand in
+        // for `uncompress` when only one of the two families is installed.
+        Some((".z", &["uncompress", "gunzip", "gzip"]))
+    } else if lower.ends_with(".br") {
+        Some((".br", &["brotli"]))
+    } else {
+        None
+    };
+    if let Some((ext, candidates)) = single {
+        let Some(program) = candidates.iter().copied().find(|p| tool_exists(p)) else {
+            return Err(fail(format!(
+                "none of {} is installed to decompress {ext} files",
+                candidates.join(", ")
+            )));
+        };
         let target = unique(&parent.join(&stem));
         let file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&target)
             .map_err(|e| fail(e.to_string()))?;
+        // `uncompress` always decompresses (it takes no `-d`); every other candidate
+        // here understands the combined `-dc` (decompress, write result to stdout).
+        let flag = if program == "uncompress" { "-c" } else { "-dc" };
         let out = Proc::new(program)
-            .arg("-dc")
+            .arg(flag)
             .arg(archive)
             .stdin(std::process::Stdio::null())
             .stdout(file)
@@ -6648,7 +6731,7 @@ fn run_extract_tool(
             .arg("-C")
             .arg(dest)
             .arg("--skip-old-files");
-    } else if lower.ends_with(".zip") && seven_zip().is_none() {
+    } else if lower.ends_with(".zip") && seven_zip().is_none() && tool_exists("unzip") {
         warnings_ok = true;
         cmd = Proc::new("unzip");
         // No -q: unzip only reports "incorrect password" when it is not quiet.
@@ -6677,9 +6760,16 @@ fn run_extract_tool(
             None => cmd.arg("-p-"),
         };
         cmd.arg(archive).arg(format!("{}/", dest.to_string_lossy()));
+    } else if password.is_none() && tool_exists("bsdtar") {
+        // Last resort: bsdtar (libarchive) reads tar, zip, cpio and several other archive
+        // formats on its own, so it can stand in for whichever specific tool above turned
+        // out to be missing — just not for a password-protected archive, which it cannot
+        // open.
+        cmd = Proc::new("bsdtar");
+        cmd.arg("-xf").arg(archive).arg("-C").arg(dest);
     } else {
         return Err(ExtractError::Failed(
-            "7-Zip (7z / 7zz / 7za) is needed for this archive type but is not installed".into(),
+            "no installed tool (7-Zip, unzip, tar, bsdtar...) can open this archive".into(),
         ));
     }
     cmd.stdin(std::process::Stdio::null());
