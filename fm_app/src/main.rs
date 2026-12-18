@@ -151,6 +151,9 @@ struct OpenWithDialog {
     show_all: bool,
     /// Filters the app list by name as the user types.
     search: String,
+    /// Set once the search box has been given keyboard focus for this flyout, so that
+    /// happens only on the first frame it is shown and not every frame afterwards.
+    search_focused: bool,
     custom: String,
     /// "Remember my choice" tick box.
     remember: bool,
@@ -166,6 +169,43 @@ struct ShareState {
     targets: Vec<open_with::ShareTarget>,
     devices: Vec<(String, String)>,
     devices_rx: Option<mpsc::Receiver<Vec<(String, String)>>>,
+}
+
+/// A small square icon button for inside a flyout's own search box (the clear "x"):
+/// same hover/press styling as the rest of the app's icon buttons.
+fn flyout_icon_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    id: egui::Id,
+    icon: Icon,
+    tip: &str,
+) -> egui::Response {
+    use egui_explorer::theme::colors;
+    let resp = ui.interact(rect, id, egui::Sense::click());
+    let p = ui.painter();
+    if resp.is_pointer_button_down_on() {
+        p.rect_filled(rect, 0.0, colors::btn_pressed_fill());
+        p.rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(1.0, colors::btn_pressed_border()),
+            egui::epaint::StrokeKind::Inside,
+        );
+    } else if resp.hovered() {
+        p.rect_filled(rect, 0.0, colors::btn_hover_fill());
+        p.rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(1.0, colors::btn_hover_border()),
+            egui::epaint::StrokeKind::Inside,
+        );
+    }
+    icon.paint(
+        p,
+        egui::Rect::from_center_size(rect.center(), egui::vec2(15.0, 15.0)),
+        true,
+    );
+    resp.on_hover_text(tip)
 }
 
 /// One clickable flyout row: 20 px logo (or a letter badge) followed by the label.
@@ -1723,12 +1763,72 @@ impl AppCore {
                     }
 
                     // Search box: lets the user find an app by name instead of scrolling.
-                    ui.add(
-                        egui::TextEdit::singleline(&mut dialog.search)
-                            .hint_text("Search applications…")
-                            .desired_width(f32::INFINITY),
+                    // Styled like the main window's own search field — a bordered box that
+                    // highlights on hover/focus, with a search glass when empty and a clear
+                    // button once something is typed — instead of a bare, undecorated edit.
+                    // It also takes keyboard focus the moment the flyout opens, so typing
+                    // works immediately without clicking into the box first.
+                    let search_id = egui::Id::new("open_with_search");
+                    let box_rect = ui
+                        .allocate_exact_size(
+                            egui::vec2(ui.available_width(), 24.0),
+                            egui::Sense::hover(),
+                        )
+                        .0;
+                    let hovered = ui.rect_contains_pointer(box_rect);
+                    let focused = ctx.memory(|m| m.has_focus(search_id));
+                    let border = if focused {
+                        colors::accent()
+                    } else if hovered {
+                        colors::field_hover_border()
+                    } else {
+                        colors::field_border()
+                    };
+                    ui.painter().rect_filled(box_rect, 0.0, colors::field_bg());
+                    ui.painter().rect_stroke(
+                        box_rect,
+                        0.0,
+                        egui::Stroke::new(1.0, border),
+                        egui::epaint::StrokeKind::Inside,
                     );
-                    ui.add_space(2.0);
+                    let icon_rect = egui::Rect::from_center_size(
+                        box_rect.right_center() + egui::vec2(-13.0, 0.0),
+                        egui::vec2(15.0, 15.0),
+                    );
+                    let text_rect = egui::Rect::from_min_max(
+                        box_rect.left_top() + egui::vec2(6.0, 0.0),
+                        egui::pos2(icon_rect.left() - 4.0, box_rect.bottom()),
+                    );
+                    let edit = ui
+                        .scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut dialog.search)
+                                    .id(search_id)
+                                    .frame(egui::Frame::NONE)
+                                    .hint_text("Search applications…")
+                                    .margin(egui::Margin::symmetric(0, 4))
+                                    .desired_width(text_rect.width()),
+                            )
+                        })
+                        .inner;
+                    if !dialog.search_focused {
+                        edit.request_focus();
+                        dialog.search_focused = true;
+                    }
+                    if dialog.search.is_empty() {
+                        Icon::Search.paint(ui.painter(), icon_rect, true);
+                    } else if flyout_icon_button(
+                        ui,
+                        egui::Rect::from_center_size(icon_rect.center(), egui::vec2(20.0, 20.0)),
+                        egui::Id::new("open_with_search_clear"),
+                        Icon::Close,
+                        "Clear search",
+                    )
+                    .clicked()
+                    {
+                        dialog.search.clear();
+                    }
+                    ui.add_space(4.0);
 
                     let query = dialog.search.trim().to_lowercase();
                     // Typing a search searches every installed app, not just the handful
@@ -3525,6 +3625,7 @@ impl AppCore {
                     apps: Vec::new(),
                     show_all: false,
                     search: String::new(),
+                    search_focused: false,
                     custom: String::new(),
                     remember: false,
                     anchor: ctx
@@ -3555,6 +3656,7 @@ impl AppCore {
                         apps: open_with::all_apps(),
                         show_all: false,
                         search: String::new(),
+                        search_focused: false,
                         custom: String::new(),
                         remember: false,
                         share: None,
