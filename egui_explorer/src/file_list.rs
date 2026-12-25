@@ -46,6 +46,7 @@ enum Act {
         anchor: Option<PathBuf>,
     },
     ClearSel,
+    Revealed,
     Open(PathBuf, bool),
     Cmd(Command),
     Rename(PathBuf, String),
@@ -71,6 +72,7 @@ fn apply(state: &mut ExplorerState, acts: Vec<Act>) {
                 }
             }
             Act::ClearSel => state.selection.clear(),
+            Act::Revealed => state.reveal = None,
             Act::Open(p, is_dir) => {
                 if is_dir {
                     state.navigate(p);
@@ -981,6 +983,14 @@ fn draw_content(
     let mods = ui.input(|i| i.modifiers);
     let vp_screen = vp.translate(shift);
     let ctx = ui.ctx().clone();
+
+    // ---- host-requested reveal ---------------------------------------------
+    if let Some(path) = st.reveal.as_ref()
+        && let Some(position) = layout.position_of(|i| &entries[i].path == path)
+    {
+        ui.scroll_to_rect(layout.rect(position).translate(shift), Some(egui::Align::Center));
+        acts.push(Act::Revealed);
+    }
 
     // ---- keyboard ---------------------------------------------------------
     if renaming.is_none()

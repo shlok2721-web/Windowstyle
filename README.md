@@ -212,7 +212,23 @@ Additional filesystem details include the owner UID and GID, hard-link count, in
 | **Minimal writes** | State is saved to one small text file at shutdown, or after enough change and at least 30 minutes. Nothing is written if nothing changed. |
 | **Safe shutdown** | State is saved on exit, before suspend or shutdown, and when the app receives a termination signal. |
 | **Live updates** | The window refreshes when files change on disk. Rapid bursts of changes are combined to avoid flicker. |
-| **On-demand thumbnails** | Created only for visible items. Inexpensive thumbnails are never saved to disk. |
+| **On-demand thumbnails** | Created only for visible items, then saved to the disk cache so they are not generated again. |
+
+---
+
+## Desktop Integration
+
+On first launch Windowstyle asks what it should do. Nothing changes unless you tick it:
+
+- be the default file manager
+- answer "Show in folder" requests (`org.freedesktop.FileManager1`)
+- provide the Open / Save window through `xdg-desktop-portal`
+
+Reopen the prompt with `windowstyle-file-manager --setup` (**Turn all off** undoes the integration). The last two need PyGObject. The Open / Save option installs one file under `/usr/share` and asks for your password through `pkexec`.
+
+The same can be done from a terminal: `./integration/setup.sh [--default] [--show-in-folder] [--dialogs] [--remove]`.
+
+Applications use the portal dialog only if they ask for it: for GTK 3 apps set `GTK_USE_PORTAL=1`; in Firefox set `widget.use-xdg-desktop-portal.file-picker` to `1`.
 
 ---
 

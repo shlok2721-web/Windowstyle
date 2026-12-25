@@ -822,6 +822,8 @@ pub struct ExplorerState {
     // --- selection ---
     pub selection: HashSet<PathBuf>,
     pub focus: Option<PathBuf>,
+    /// Host sets this to scroll an item into view once (cleared when done).
+    pub reveal: Option<PathBuf>,
     pub anchor: Option<PathBuf>,
     pub cut: HashSet<PathBuf>,
     pub clipboard_has_items: bool,
@@ -936,6 +938,7 @@ impl Default for ExplorerState {
             scope: ListScope::All,
             qa_cell: None,
             selection: HashSet::new(),
+            reveal: None,
             focus: None,
             anchor: None,
             cut: HashSet::new(),

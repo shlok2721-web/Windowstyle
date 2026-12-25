@@ -4,6 +4,8 @@
 //! cost-selected thumbnails are ever written, and only rarely.
 
 mod open_with;
+mod picker;
+mod setup;
 mod single_instance;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -388,17 +390,22 @@ fn main() -> eframe::Result {
     // `file-manager --quick-access` (or `file-manager quick-access://`) opens straight into the
     // Quick access view instead of a folder.
     let wants_quick_access = args.iter().any(|a| a == "--quick-access" || is_quick_access_arg(a));
+    let is_picker = args.iter().any(|a| a.starts_with("--picker="));
     let cli_path = if wants_quick_access {
         Some(PathBuf::from(QUICK_ACCESS_ID))
     } else {
         args.iter()
             .find(|a| !a.starts_with("--"))
-            .map(PathBuf::from)
-            .and_then(|path| fs::canonicalize(path).ok())
+            .and_then(|a| resolve_target(a))
     };
     // One process for every window: a second launch hands its folder to the running instance
     // (which opens a new window) and exits. `--new-instance` opts out.
-    let listener = if args.iter().any(|a| a == "--new-instance") {
+    // A file dialog must be its own process: its caller waits for it and reads its stdout.
+    // `--setup` must show its prompt, not hand a folder to a running instance.
+    let standalone = args
+        .iter()
+        .any(|a| a == "--new-instance" || a == "--setup");
+    let listener = if is_picker || standalone {
         None
     } else {
         match single_instance::acquire(cli_path.as_deref()) {
@@ -407,9 +414,15 @@ fn main() -> eframe::Result {
             single_instance::Acquire::Unavailable | single_instance::Acquire::Fallback => None,
         }
     };
+    let size = if is_picker {
+        [900.0, 580.0]
+    } else {
+        [1180.0, 720.0]
+    };
     let viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1180.0, 720.0])
+        .with_inner_size(size)
         .with_min_inner_size([640.0, 420.0])
+        .with_app_id("windowstyle-file-manager")
         .with_title("File Manager");
     let options = eframe::NativeOptions {
         viewport,
@@ -424,7 +437,7 @@ fn main() -> eframe::Result {
         },
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "File Manager",
         options,
         Box::new(move |cc| {
@@ -435,7 +448,51 @@ fn main() -> eframe::Result {
                 listener,
             )))
         }),
-    )
+    );
+    if is_picker && result.is_ok() && !picker::ACCEPTED.load(Ordering::Acquire) {
+        std::process::exit(1);
+    }
+    result
+}
+
+/// Turn a command-line target (a path, or a `file://` URI as passed for `%U`) into an
+/// absolute path that exists. Folders are canonicalized; a file keeps its own name, so that
+/// a symlink is selected rather than its target.
+fn resolve_target(arg: &str) -> Option<PathBuf> {
+    let path = match arg.strip_prefix("file://") {
+        Some(rest) => {
+            let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+            percent_decode(rest)
+        }
+        None => PathBuf::from(arg),
+    };
+    if path.is_dir() {
+        fs::canonicalize(path).ok()
+    } else if path.exists() {
+        std::path::absolute(path).ok()
+    } else {
+        None
+    }
+}
+
+fn percent_decode(text: &str) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: Option<&u8>| b.and_then(|b| (*b as char).to_digit(16));
+        if bytes[i] == b'%'
+            && let (Some(high), Some(low)) = (hex(bytes.get(i + 1)), hex(bytes.get(i + 2)))
+        {
+            out.push((high * 16 + low) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    PathBuf::from(std::ffi::OsString::from_vec(out))
 }
 
 /// An extra window living in this same process. Everything heavy (listing tiers, thumbnail
@@ -588,6 +645,12 @@ impl MemoryBudgets {
 }
 
 struct AppCore {
+    /// Set when running as an Open / Save dialog (`--picker=`).
+    picker: Option<picker::Picker>,
+    /// The first-run / `--setup` integration prompt, drawn over the first window.
+    setup: Option<setup::SetupPrompt>,
+    /// Child window serial -> file to select once its folder has been listed.
+    pending_select: HashMap<u32, PathBuf>,
     explorer: Explorer,
     state: ExplorerState,
     /// (paths, is_cut)
@@ -787,6 +850,9 @@ impl AppCore {
         let thumbnail_store = Arc::new(
             ThumbnailStore::new(thumbnail_cache, settings.thumbnail_edge)
                 .with_write_counter(write_counter.clone())
+                // Keep every thumbnail on disk (not only the expensive ones), so none has to
+                // be generated again after a restart.
+                .with_policy(fm_thumbs::PersistPolicy::always())
                 .with_ram_budget_bytes(memory_budgets.ram_cache_budget_bytes),
         );
 
@@ -835,6 +901,10 @@ impl AppCore {
                             .map_err(|error| error.to_string());
                         let _ = tx.send(WorkerMessage::Thumbnail { path, result });
                         worker_ctx.request_repaint();
+                        // Write now, after the UI has its pixels: a thumbnail left queued in
+                        // RAM is lost if the process is killed, and the queue drops entries
+                        // when full.
+                        store.flush_pending();
                     }
                 });
             if let Err(error) = spawn {
@@ -893,6 +963,16 @@ impl AppCore {
         let start_in_quick_access = cli_start
             .as_deref()
             .is_some_and(|path| path == Path::new(QUICK_ACCESS_ID));
+        // A file argument opens its folder with the file selected.
+        let select_file = cli_start
+            .as_ref()
+            .filter(|_| !start_in_quick_access)
+            .filter(|path| path.is_file())
+            .cloned();
+        let cli_start = match select_file.as_deref().and_then(Path::parent) {
+            Some(parent) => Some(parent.to_path_buf()),
+            None => cli_start,
+        };
         let start = cli_start
             .filter(|path| path.is_dir())
             .or_else(|| {
@@ -962,7 +1042,31 @@ impl AppCore {
         }
 
         let (hyprland_placement_tx, hyprland_placements) = mpsc::channel();
+        let picker =
+            picker::Picker::from_args(&std::env::args().skip(1).collect::<Vec<_>>());
+        if let Some(picker) = picker.as_ref() {
+            explorer.options.title_bar = false;
+            explorer.options.dialog = true;
+            state.view = egui_explorer::ViewMode::Details;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(picker.title.clone()));
+        }
+        let setup = if picker.is_some() {
+            None
+        } else {
+            let requested = std::env::args().any(|a| a == "--setup");
+            setup::SetupPrompt::new(config_dir, requested)
+        };
+        if let Some(file) = select_file {
+            select_and_reveal(&mut state, file);
+        }
+        if std::env::args().any(|a| a == "--properties") {
+            state.info_window = Some(egui_explorer::InfoWindow::Properties);
+        }
+
         let mut app = Self {
+            picker,
+            setup,
+            pending_select: HashMap::new(),
             explorer,
             state,
             clipboard: None,
@@ -1112,6 +1216,9 @@ impl AppCore {
     }
 
     fn save_session(&mut self) {
+        if self.picker.is_some() {
+            return;
+        }
         if let Err(error) = self.session.save(&self.session_path) {
             self.status = format!("Could not save session state: {error}");
         }
@@ -1478,6 +1585,11 @@ impl AppCore {
 
     /// Write behaviour state (unless unchanged) and the queued thumbnails in one batch.
     fn flush_state(&mut self) {
+        // A dialog runs beside the main instance and must not overwrite its learned state.
+        if self.picker.is_some() {
+            self.thumbnail_store.flush_pending();
+            return;
+        }
         let now = unix_now();
         self.behavior.fold(now);
         self.behavior.set_tiers(tiers().table().export_raw(now));
@@ -2756,6 +2868,9 @@ impl AppCore {
                         // listing was being read. The completion is also ignored after closure.
                         if child.state.location == path {
                             child.state.set_entries(entries);
+                            if let Some(file) = self.pending_select.remove(&serial) {
+                                select_and_reveal(&mut child.state, file);
+                            }
                             if let Some(view) = self
                                 .session
                                 .folder_view(&path)
@@ -3936,14 +4051,69 @@ impl AppCore {
                 self.status = "The displayed directory was removed or became unavailable.".into();
             }
         }
+        let mut picker_action = picker::Action::None;
+        if let Some(picker) = self.picker.as_mut() {
+            picker.apply_filter(&mut self.state);
+            picker_action = picker.bar(ui, &mut self.state);
+        }
         let events = self.explorer.show(ui, &mut self.state);
         self.bridge_text_copy(ctx);
         for event in events {
-            self.handle(ctx, event);
+            match event {
+                // In a dialog, activating a file chooses it instead of launching it.
+                Event::Open(path) if self.picker.is_some() && path.is_file() => {
+                    if let Some(picker) = self.picker.as_mut() {
+                        picker_action = picker.activate(&path, &self.state);
+                    }
+                }
+                // A dialog has exactly one window.
+                Event::Command {
+                    cmd: Command::OpenNewWindow,
+                    ..
+                } if self.picker.is_some() => {}
+                event => self.handle(ctx, event),
+            }
+        }
+        // Escape cancels a dialog, unless a text field or a confirmation is using it.
+        if self.picker.is_some()
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && self.pending_delete.is_none()
+            && self.dest_dialog.is_none()
+            && self.state.info_window.is_none()
+        {
+            picker_action = picker::Action::Cancel;
+        }
+        match picker_action {
+            picker::Action::None => {}
+            picker::Action::Reload => self.reload(),
+            picker::Action::Navigate(path) => self.navigate(path),
+            picker::Action::NewFolder => self.handle(
+                ctx,
+                Event::Command {
+                    cmd: Command::NewFolder,
+                    targets: Vec::new(),
+                },
+            ),
+            picker::Action::Accept(paths) => {
+                picker::emit(&paths);
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            picker::Action::Cancel => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
         self.dest_dialog_ui(ctx);
         self.open_with_dialog_ui(ctx);
         self.confirm_dialogs_ui(ctx);
+        if self.current_window == 0
+            && let Some(prompt) = self.setup.as_mut()
+            && !prompt.show(ctx)
+        {
+            self.setup = None;
+        }
         self.state.can_undo = !self.undo_stack.is_empty();
         self.state.can_redo = !self.redo_stack.is_empty();
         // Expire stale status messages.
@@ -4008,7 +4178,14 @@ impl AppCore {
             workspace_target
         );
         let start_in_quick_access = path == Path::new(QUICK_ACCESS_ID);
-        let start = if start_in_quick_access || path.is_dir() {
+        let select_file = (!start_in_quick_access && path.is_file()).then(|| path.clone());
+        let parent = select_file
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        let start = if let Some(parent) = parent {
+            parent
+        } else if start_in_quick_access || path.is_dir() {
             path
         } else {
             dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
@@ -4045,6 +4222,9 @@ impl AppCore {
         self.apply_watch_plan();
         self.window_serial = self.window_serial.wrapping_add(1);
         let serial = self.window_serial;
+        if let Some(file) = select_file {
+            self.pending_select.insert(serial, file);
+        }
         let title = window_title(&start);
         // Immediate child viewports are tied to their parent for repaint scheduling and may be
         // placed on the parent's workspace by a compositor. In Hyprland, give the just-created
@@ -4730,6 +4910,14 @@ impl eframe::App for App {
         core.flusher.request_shutdown();
         core.flush_state();
     }
+}
+
+fn select_and_reveal(state: &mut ExplorerState, file: PathBuf) {
+    state.selection.clear();
+    state.selection.insert(file.clone());
+    state.focus = Some(file.clone());
+    state.anchor = Some(file.clone());
+    state.reveal = Some(file);
 }
 
 fn attach_cached_thumbnails(

@@ -39,6 +39,9 @@ pub struct ExplorerOptions {
     /// Minimize / maximize / close buttons in the title bar.
     pub window_controls: bool,
     pub app_icon: Icon,
+    /// File-chooser layout: navigation pane, address bar and file list only (no title bar,
+    /// ribbon, quick access toolbar, status bar or side panes).
+    pub dialog: bool,
 }
 
 impl Default for ExplorerOptions {
@@ -47,6 +50,7 @@ impl Default for ExplorerOptions {
             title_bar: true,
             window_controls: true,
             app_icon: Icon::Folder,
+            dialog: false,
         }
     }
 }
@@ -88,7 +92,8 @@ impl Explorer {
 
         // ---- title bar ------------------------------------------------------
         let mut title_rect = None;
-        if self.options.title_bar {
+        let dialog = self.options.dialog;
+        if self.options.title_bar && !dialog {
             let r = Panel::top(Id::unique("exp_title"))
                 .exact_size(TITLE_H)
                 .frame(Frame::NONE.fill(colors::chrome_bg()))
@@ -104,13 +109,15 @@ impl Explorer {
             RibbonMode::Hidden => 0.0,
         };
         let mut header = None;
-        Panel::top(Id::unique("exp_ribbon"))
-            .exact_size(rib_h)
-            .frame(Frame::NONE.fill(colors::chrome_bg()))
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                header = self.ribbon.show(ui, state).context_header;
-            });
+        if !dialog {
+            Panel::top(Id::unique("exp_ribbon"))
+                .exact_size(rib_h)
+                .frame(Frame::NONE.fill(colors::chrome_bg()))
+                .show_separator_line(false)
+                .show(ui, |ui| {
+                    header = self.ribbon.show(ui, state).context_header;
+                });
+        }
         if let (Some(h), Some(tr)) = (header, title_rect) {
             let r = Rect::from_min_max(
                 pos2(h.x_min, tr.bottom() - 20.0),
@@ -128,7 +135,7 @@ impl Explorer {
         }
 
         // ---- quick access toolbar (when shown below the ribbon) -----------------
-        if state.qat_below_ribbon || !self.options.title_bar {
+        if !dialog && (state.qat_below_ribbon || !self.options.title_bar) {
             Panel::top(Id::unique("exp_qat"))
                 .exact_size(QAT_H)
                 .frame(Frame::NONE.fill(colors::qat_bg()))
@@ -154,11 +161,13 @@ impl Explorer {
         let sel = state.selection_summary();
 
         // ---- status bar -------------------------------------------------------------
-        Panel::bottom(Id::unique("exp_status"))
-            .exact_size(STATUS_H)
-            .frame(Frame::NONE.fill(colors::chrome_bg()))
-            .show_separator_line(false)
-            .show(ui, |ui| status_bar(ui, state, sel));
+        if !dialog {
+            Panel::bottom(Id::unique("exp_status"))
+                .exact_size(STATUS_H)
+                .frame(Frame::NONE.fill(colors::chrome_bg()))
+                .show_separator_line(false)
+                .show(ui, |ui| status_bar(ui, state, sel));
+        }
 
         // ---- navigation pane -----------------------------------------------------------
         if state.show_nav_pane {
@@ -172,7 +181,7 @@ impl Explorer {
         }
 
         // ---- preview / details pane --------------------------------------------------------
-        if state.show_preview_pane || state.show_details_pane {
+        if !dialog && (state.show_preview_pane || state.show_details_pane) {
             Panel::right(Id::unique("exp_side"))
                 .resizable(true)
                 .default_size(260.0)
@@ -194,7 +203,7 @@ impl Explorer {
                 file_list::show(ui, state);
             });
 
-        if self.options.title_bar && self.options.window_controls {
+        if self.options.title_bar && self.options.window_controls && !dialog {
             resize_grips(&ctx, ui);
         }
 
