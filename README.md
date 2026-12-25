@@ -58,6 +58,12 @@ Listings and search live in memory. State is saved as one small text file, and o
 
 ![Windowstyle main window](screenshots/main-window.png)
 
+![Windowstyle screenshot](screenshots/screenshot2.png)
+
+<h3 align="center">File-Picker with WordCraft Window Open</h3>
+
+![File-Picker with WordCraft Window Open](screenshots/screenshot3.png)
+
 ---
 
 ## Features
