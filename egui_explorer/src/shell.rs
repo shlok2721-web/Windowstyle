@@ -1099,7 +1099,7 @@ fn info_window_id(viewport_id: egui::ViewportId, session: u32) -> Id {
     Id::unique(("exp_info_window", viewport_id, session))
 }
 
-const HELP_KEYS: [(&str, &str); 35] = [
+const HELP_KEYS: [(&str, &str); 34] = [
     ("Ctrl+C / X / V", "Copy / Cut / Paste"),
     ("Ctrl+Shift+C", "Copy full path(s)"),
     ("Ctrl+Alt+C", "Copy file name(s)"),
@@ -1133,7 +1133,6 @@ const HELP_KEYS: [(&str, &str); 35] = [
     ("Fast double click", "Open (second click within 0.5 s)"),
     ("Click, pause, click", "Rename (second click after 0.5-1.5 s)"),
     ("3-finger click", "Copy the item under the pointer"),
-    ("4-finger click", "Delete permanently (asks first)"),
     ("F1", "This help"),
 ];
 

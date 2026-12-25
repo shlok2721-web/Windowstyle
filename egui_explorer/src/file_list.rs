@@ -1124,10 +1124,6 @@ fn draw_content(
 
     // ---- items --------------------------------------------------------------------
     let touch_gesture = finished_touch_gesture(&ctx);
-    crate::quadtap::ensure_started(&ctx);
-    let quad_focused = ui.input(|i| i.viewport().focused.unwrap_or(true));
-    let quad_delete_pending = quad_focused && crate::quadtap::pending_delete();
-    let quad_pos = ctx.input(|i| i.pointer.latest_pos());
     let last_click_id = Id::unique("fl_last_click");
     let now_drag = egui::DragAndDrop::has_payload_of_type::<Vec<PathBuf>>(&ctx);
     // Only items in or just around the viewport are ever materialised.
@@ -1254,45 +1250,12 @@ fn draw_content(
                     }
                 });
             }
-            // Multi-finger gestures on an item. Touchscreen: 3 fingers copy, 4+ delete
-            // permanently. Touchpad / mouse: a three-finger click arrives as a middle click
-            // (copy); Ctrl+Shift+middle click stands in for the four-finger hold (touchpads
-            // cannot report four fingers). Delete always asks for confirmation first.
+            // Copy gesture on an item: a three-finger tap on a touchscreen, or a
+            // three-finger click on a touchpad (which arrives as a middle click).
             let middle = resp.clicked_by(PointerButton::Middle);
-            let gesture_fingers = touch_gesture
-                .filter(|(_, pos)| r.contains(*pos))
-                .map(|(n, _)| n);
-            // A four-finger hold read straight from the touchpad (see `quadtap`): any hold
-            // of at least ~0.6s fires this, carrying how long it was actually held so the
-            // scope (below) can tell a quick hold from a long one.
-            let quad_delete_held = if quad_delete_pending && quad_pos.is_some_and(|p| r.contains(p))
-            {
-                crate::quadtap::consume_delete()
-            } else {
-                None
-            };
-            let want_delete = (quad_delete_held.is_some()
-                || gesture_fingers.is_some_and(|n| n >= 4)
-                || (middle && mods.ctrl && mods.shift))
-                && st.location != Path::new(THIS_PC_LOCATION);
-            let want_copy = !want_delete && (gesture_fingers == Some(3) || middle);
-            if want_delete {
-                // Landing on an item that's already part of a multi-selection deletes the
-                // whole selection; otherwise it narrows the selection to just this item. For
-                // the touchpad gesture specifically, a short hold (under `quadtap::MULTI_HOLD`)
-                // always narrows to just this item even inside a multi-selection -- only a
-                // long hold reaches for the whole selection. Other delete triggers have no
-                // hold duration to check, so they just go by the existing selection.
-                let long_enough = quad_delete_held.is_none_or(|held| held >= crate::quadtap::MULTI_HOLD);
-                if !(selected && st.selection.len() > 1 && long_enough) {
-                    acts.push(Act::Select {
-                        sel: HashSet::from([e.path.clone()]),
-                        focus: Some(e.path.clone()),
-                        anchor: Some(e.path.clone()),
-                    });
-                }
-                acts.push(Act::Cmd(Command::DeletePermanently));
-            } else if want_copy {
+            let three_fingers = touch_gesture
+                .is_some_and(|(n, pos)| n == 3 && r.contains(pos));
+            if middle || three_fingers {
                 if !selected {
                     acts.push(Act::Select {
                         sel: HashSet::from([e.path.clone()]),
@@ -1347,7 +1310,7 @@ fn draw_content(
 }
 
 /// Multi-finger touch gestures (touchscreens): the number of fingers that touched together
-/// and where, reported once when the gesture ends. Three fingers copy, four or more delete.
+/// and where, reported once when the gesture ends. Three fingers copy.
 /// (Touchpads never send finger counts to applications: libinput turns a three-finger click
 /// into a middle click, which is handled as "copy" on the item itself.)
 fn finished_touch_gesture(ctx: &egui::Context) -> Option<(usize, egui::Pos2)> {
