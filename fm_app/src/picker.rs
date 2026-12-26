@@ -158,11 +158,19 @@ impl Picker {
             ui.add_space(8.0);
             if self.mode != Mode::Folder {
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = egui_explorer::dialogs::FIELD_H;
                     ui.label(if self.mode == Mode::Save { "Save as:" } else { "File name:" });
                     let reserved = if self.filters.is_empty() { 8.0 } else { 228.0 };
                     let width = (ui.available_width() - reserved).max(120.0);
-                    let field =
-                        ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(width));
+                    let (field, _) = egui_explorer::dialogs::text_field(
+                        ui,
+                        egui::Id::new("fm_picker_name"),
+                        &mut self.name,
+                        "File name",
+                        false,
+                        width,
+                        0.0,
+                    );
                     if field.changed() {
                         self.confirm_replace = None;
                         self.message.clear();
@@ -190,6 +198,9 @@ impl Picker {
                 ui.add_space(4.0);
             }
             ui.horizontal(|ui| {
+                egui_explorer::dialogs::style_controls(ui);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.spacing_mut().interact_size.y = 28.0;
                 if self.mode != Mode::Open && ui.button("New folder").clicked() {
                     action = Action::NewFolder;
                 }

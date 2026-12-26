@@ -344,6 +344,8 @@ pub enum Command {
     // Open
     Open,
     OpenWith,
+    /// Show the folder that contains the selected item, with the item selected.
+    OpenFileLocation,
     /// Execute the selected file (it has an execute bit), detached from this window.
     Run,
     /// Execute the selected file inside a terminal.
@@ -1812,6 +1814,16 @@ impl ExplorerState {
             | Command::Open
             | Command::OpenWith
             | Command::Edit => n > 0,
+            // Greyed out when that folder is already the one on screen. Search results are
+            // always offered it, as it also leaves the results.
+            Command::OpenFileLocation => {
+                n == 1
+                    && self
+                        .selected_entries()
+                        .first()
+                        .and_then(|e| e.path.parent())
+                        .is_some_and(|dir| self.search_active || dir != self.location)
+            }
             Command::Run | Command::RunInTerminal => {
                 n == 1
                     && self

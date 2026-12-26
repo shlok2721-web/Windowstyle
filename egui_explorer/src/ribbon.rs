@@ -1337,10 +1337,10 @@ fn show_dropdown(
 
 fn menu_shadow() -> egui::epaint::Shadow {
     egui::epaint::Shadow {
-        offset: [2, 3],
-        blur: 6,
+        offset: [0, 4],
+        blur: 16,
         spread: 0,
-        color: Color32::from_black_alpha(45),
+        color: Color32::from_black_alpha(if theme::dark_mode() { 120 } else { 45 }),
     }
 }
 
@@ -1348,8 +1348,9 @@ fn menu_shadow() -> egui::epaint::Shadow {
 pub fn menu_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(menu_bg())
-        .stroke(Stroke::new(1.0, colors::ribbon_border()))
-        .inner_margin(egui::Margin::symmetric(2, 2))
+        .stroke(Stroke::new(1.0, colors::field_border()))
+        .corner_radius(CornerRadius::same(crate::dialogs::PANEL_RADIUS))
+        .inner_margin(egui::Margin::symmetric(4, 5))
         .shadow(menu_shadow())
 }
 
@@ -1942,7 +1943,7 @@ pub fn menu_row(
     );
     let p = row_painter(ui, rect);
     if resp.hovered() && enabled {
-        p.rect_filled(rect, CornerRadius::ZERO, menu_hover());
+        p.rect_filled(rect, CornerRadius::same(4), menu_hover());
     }
     let col = if enabled {
         colors::text()
@@ -2009,7 +2010,7 @@ fn menu_sub_row(
 
     let p = row_painter(ui, rect);
     if resp.hovered() || open {
-        p.rect_filled(rect, CornerRadius::ZERO, menu_hover());
+        p.rect_filled(rect, CornerRadius::same(4), menu_hover());
     }
     p.text(
         pos2(rect.left() + MENU_LEFT, rect.center().y),
@@ -2054,7 +2055,8 @@ pub fn render_menu(
     // match `menu_frame()` so sub-menus look like the menu they belong to.
     let v = ui.visuals_mut();
     v.window_fill = menu_bg();
-    v.window_stroke = Stroke::new(1.0, colors::ribbon_border());
+    v.window_stroke = Stroke::new(1.0, colors::field_border());
+    v.menu_corner_radius = CornerRadius::same(crate::dialogs::PANEL_RADIUS);
     v.popup_shadow = menu_shadow();
     for e in entries {
         match e {

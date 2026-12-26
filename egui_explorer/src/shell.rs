@@ -1390,17 +1390,24 @@ fn info_windows(ctx: &egui::Context, state: &mut ExplorerState) {
                     dialogs::group(ui, |ui| {
                         let can = fmt.supports_password();
                         ui.add_enabled_ui(can, |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut pw)
-                                    .password(true)
-                                    .hint_text("Password")
-                                    .desired_width(f32::INFINITY),
+                            let width = ui.available_width();
+                            dialogs::text_field(
+                                ui,
+                                Id::unique("compress_password"),
+                                &mut pw,
+                                "Password",
+                                true,
+                                width,
+                                0.0,
                             );
-                            ui.add(
-                                egui::TextEdit::singleline(&mut pw2)
-                                    .password(true)
-                                    .hint_text("Repeat password")
-                                    .desired_width(f32::INFINITY),
+                            dialogs::text_field(
+                                ui,
+                                Id::unique("compress_password_repeat"),
+                                &mut pw2,
+                                "Repeat password",
+                                true,
+                                width,
+                                0.0,
                             );
                         });
                         if can && pw != pw2 {
@@ -1557,6 +1564,13 @@ fn text_w(ui: &Ui, s: &str) -> f32 {
         .x
 }
 
+/// Top and bottom padding that centres one line of text in a field `height` points high.
+/// (A custom `TextEdit` frame replaces its margin, so the padding goes into the frame.)
+fn centring_pad(ui: &Ui, height: f32) -> i8 {
+    let row_h = ui.text_style_height(&egui::TextStyle::Body);
+    ((height - row_h) / 2.0).floor().max(0.0) as i8
+}
+
 fn field_frame(ui: &Ui, rect: Rect, hovered: bool, focused: bool) {
     let border = if focused {
         colors::accent()
@@ -1630,13 +1644,13 @@ fn address_bar(ui: &mut Ui, state: &mut ExplorerState, rect: Rect) {
             pos2(hist.left() - 2.0, rect.bottom() - 2.0),
         );
         let id = address_edit_id();
+        let pad_y = centring_pad(ui, er.height());
         let out = ui
             .scope_builder(UiBuilder::new().max_rect(er), |ui| {
                 TextEdit::singleline(&mut state.address_text)
                     .id(id)
-                    .frame(Frame::NONE)
+                    .frame(Frame::NONE.inner_margin(egui::Margin::symmetric(2, pad_y)))
                     .font(theme::font())
-                    .margin(egui::Margin::symmetric(2, 3))
                     .desired_width(er.width())
                     .show(ui)
             })
@@ -1872,14 +1886,14 @@ fn search_box(ui: &mut Ui, state: &mut ExplorerState, rect: Rect) {
         pos2(rect.right() - 26.0, rect.bottom() - 2.0),
     );
     let hint = RichText::new(format!("Search {}", state.title)).color(colors::text_secondary());
+    let pad_y = centring_pad(ui, er.height());
     let out = ui
         .scope_builder(UiBuilder::new().max_rect(er), |ui| {
             TextEdit::singleline(&mut state.search_text)
                 .id(id)
-                .frame(Frame::NONE)
+                .frame(Frame::NONE.inner_margin(egui::Margin::symmetric(2, pad_y)))
                 .font(theme::font())
                 .hint_text(hint)
-                .margin(egui::Margin::symmetric(2, 3))
                 .desired_width(er.width())
                 .show(ui)
         })

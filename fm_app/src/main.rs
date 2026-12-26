@@ -210,18 +210,33 @@ fn flyout_icon_button(
     resp.on_hover_text(tip)
 }
 
-/// One clickable flyout row: 20 px logo (or a letter badge) followed by the label.
-fn flyout_row(ui: &mut egui::Ui, icon: Option<egui::TextureId>, label: &str) -> egui::Response {
+/// What is drawn in the icon column of a flyout row.
+enum RowIcon {
+    /// An application's logo; a letter badge stands in when it has none.
+    App(Option<egui::TextureId>),
+    /// One of the explorer's own icons, for actions.
+    Glyph(Icon),
+}
+
+/// One clickable flyout row: icon followed by the label, which is shortened with an ellipsis
+/// (and shown in full as a tooltip) when it does not fit.
+fn flyout_row(ui: &mut egui::Ui, icon: RowIcon, label: &str) -> egui::Response {
     use egui_explorer::theme::colors;
     let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 3.0, colors::item_hover());
+        ui.painter().rect_filled(
+            rect,
+            f32::from(dialogs::CONTROL_RADIUS),
+            colors::btn_hover_fill(),
+        );
     }
-    let icon_rect =
-        egui::Rect::from_min_size(rect.left_top() + egui::vec2(6.0, 4.0), egui::vec2(20.0, 20.0));
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 20.0, rect.center().y),
+        egui::vec2(20.0, 20.0),
+    );
     match icon {
-        Some(id) => {
+        RowIcon::App(Some(id)) => {
             ui.painter().image(
                 id,
                 icon_rect,
@@ -229,9 +244,9 @@ fn flyout_row(ui: &mut egui::Ui, icon: Option<egui::TextureId>, label: &str) -> 
                 egui::Color32::WHITE,
             );
         }
-        None => {
+        RowIcon::App(None) => {
             ui.painter()
-                .circle_filled(icon_rect.center(), 9.5, colors::item_hover());
+                .rect_filled(icon_rect, 5.0, colors::item_selected());
             let letter = label
                 .chars()
                 .next()
@@ -245,15 +260,56 @@ fn flyout_row(ui: &mut egui::Ui, icon: Option<egui::TextureId>, label: &str) -> 
                 colors::text(),
             );
         }
+        RowIcon::Glyph(glyph) => glyph.paint(ui.painter(), icon_rect.shrink(1.0), true),
     }
-    ui.painter().text(
-        rect.left_center() + egui::vec2(34.0, 0.0),
-        egui::Align2::LEFT_CENTER,
+    let text = dialogs::elided(
+        ui,
         label,
-        egui::FontId::proportional(14.0),
+        egui::FontId::proportional(13.5),
+        colors::text(),
+        rect.width() - 50.0,
+    );
+    let cut_off = text.elided;
+    ui.painter().galley(
+        egui::pos2(rect.left() + 40.0, rect.center().y - text.size().y / 2.0),
+        text,
         colors::text(),
     );
-    resp
+    if cut_off {
+        resp.on_hover_text(label)
+    } else {
+        resp
+    }
+}
+
+/// Heading of a flyout: what it does, and which file it does it to.
+fn flyout_header(ui: &mut egui::Ui, title: &str, subject: &str) {
+    use egui_explorer::theme::colors;
+    ui.label(
+        egui::RichText::new(title)
+            .size(15.0)
+            .color(colors::text()),
+    );
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(subject)
+                .small()
+                .color(colors::text_secondary()),
+        )
+        .truncate(),
+    );
+    ui.add_space(6.0);
+}
+
+/// Hairline between groups of flyout rows.
+fn flyout_divider(ui: &mut egui::Ui) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 9.0), egui::Sense::hover());
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        egui::Stroke::new(1.0, egui_explorer::theme::colors::separator()),
+    );
 }
 
 /// In-app "Move to / Copy to" destination dialog state.
@@ -1781,157 +1837,57 @@ impl AppCore {
         let mut icon_budget: u32 = 6;
         let mime = dialog.mime.clone();
 
-        let frame = egui::Frame::NONE
-            .fill(colors::panel_bg())
-            .stroke(egui::Stroke::new(1.0, colors::field_border()))
-            .inner_margin(egui::Margin::same(6))
-            .shadow(egui::epaint::Shadow {
-                offset: [2, 4],
-                blur: 12,
-                spread: 0,
-                color: egui::Color32::from_black_alpha(if egui_explorer::theme::dark_mode() {
-                    130
-                } else {
-                    70
-                }),
-            });
+        let frame = dialogs::panel_frame().inner_margin(egui::Margin::same(12));
         let area = egui::Area::new(egui::Id::new("open_with_flyout"))
             .order(egui::Order::Foreground)
             .fixed_pos(dialog.anchor + egui::vec2(8.0, -4.0))
             .constrain(true)
             .show(ctx, |ui| {
                 frame.show(ui, |ui| {
-                    ui.set_width(if dialog.show_all { 320.0 } else { 270.0 });
-                    ui.label(
-                        egui::RichText::new(format!("Open with — {file_name}"))
-                            .small()
-                            .color(colors::text_secondary()),
-                    );
-                    ui.add_space(2.0);
-
-                    let row = |ui: &mut egui::Ui, icon: Option<egui::TextureId>, label: &str| {
-                        let (rect, resp) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 28.0),
-                            egui::Sense::click(),
-                        );
-                        if resp.hovered() {
-                            ui.painter().rect_filled(rect, 3.0, colors::item_hover());
-                        }
-                        let icon_rect = egui::Rect::from_min_size(
-                            rect.left_top() + egui::vec2(6.0, 4.0),
-                            egui::vec2(20.0, 20.0),
-                        );
-                        match icon {
-                            Some(id) => {
-                                ui.painter().image(
-                                    id,
-                                    icon_rect,
-                                    egui::Rect::from_min_max(
-                                        egui::pos2(0.0, 0.0),
-                                        egui::pos2(1.0, 1.0),
-                                    ),
-                                    egui::Color32::WHITE,
-                                );
-                            }
-                            None => {
-                                // No logo found: a letter badge keeps the rows aligned.
-                                ui.painter().circle_filled(
-                                    icon_rect.center(),
-                                    9.5,
-                                    colors::item_hover(),
-                                );
-                                let letter = label
-                                    .chars()
-                                    .next()
-                                    .map(|c| c.to_uppercase().to_string())
-                                    .unwrap_or_default();
-                                ui.painter().text(
-                                    icon_rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    letter,
-                                    egui::FontId::proportional(12.0),
-                                    colors::text(),
-                                );
-                            }
-                        }
-                        ui.painter().text(
-                            rect.left_center() + egui::vec2(34.0, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            label,
-                            egui::FontId::proportional(14.0),
-                            colors::text(),
-                        );
-                        resp
-                    };
+                    ui.set_width(320.0);
+                    dialogs::style_controls(ui);
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 2.0);
+                    flyout_header(ui, "Open with", &file_name);
 
                     if runnable {
-                        if row(ui, None, "Run").clicked() {
+                        if flyout_row(ui, RowIcon::Glyph(Icon::Open), "Run").clicked() {
                             pick = Some(Pick::Run(false));
                         }
-                        if row(ui, None, "Run in terminal").clicked() {
+                        if flyout_row(ui, RowIcon::Glyph(Icon::Terminal), "Run in terminal")
+                            .clicked()
+                        {
                             pick = Some(Pick::Run(true));
                         }
-                        ui.separator();
+                        flyout_divider(ui);
                     }
 
                     // Search box: lets the user find an app by name instead of scrolling.
-                    // Styled like the main window's own search field — a bordered box that
-                    // highlights on hover/focus, with a search glass when empty and a clear
-                    // button once something is typed — instead of a bare, undecorated edit.
-                    // It also takes keyboard focus the moment the flyout opens, so typing
-                    // works immediately without clicking into the box first.
-                    let search_id = egui::Id::new("open_with_search");
-                    let box_rect = ui
-                        .allocate_exact_size(
-                            egui::vec2(ui.available_width(), 24.0),
-                            egui::Sense::hover(),
-                        )
-                        .0;
-                    let hovered = ui.rect_contains_pointer(box_rect);
-                    let focused = ctx.memory(|m| m.has_focus(search_id));
-                    let border = if focused {
-                        colors::accent()
-                    } else if hovered {
-                        colors::field_hover_border()
-                    } else {
-                        colors::field_border()
-                    };
-                    ui.painter().rect_filled(box_rect, 0.0, colors::field_bg());
-                    ui.painter().rect_stroke(
-                        box_rect,
-                        0.0,
-                        egui::Stroke::new(1.0, border),
-                        egui::epaint::StrokeKind::Inside,
+                    // It takes keyboard focus the moment the flyout opens, so typing works
+                    // immediately without clicking into the box first.
+                    let width = ui.available_width();
+                    let (edit, icon_area) = dialogs::text_field(
+                        ui,
+                        egui::Id::new("open_with_search"),
+                        &mut dialog.search,
+                        "Search applications…",
+                        false,
+                        width,
+                        30.0,
                     );
-                    let icon_rect = egui::Rect::from_center_size(
-                        box_rect.right_center() + egui::vec2(-13.0, 0.0),
-                        egui::vec2(15.0, 15.0),
-                    );
-                    let text_rect = egui::Rect::from_min_max(
-                        box_rect.left_top() + egui::vec2(6.0, 0.0),
-                        egui::pos2(icon_rect.left() - 4.0, box_rect.bottom()),
-                    );
-                    let edit = ui
-                        .scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut dialog.search)
-                                    .id(search_id)
-                                    .frame(egui::Frame::NONE)
-                                    .hint_text("Search applications…")
-                                    .margin(egui::Margin::symmetric(0, 4))
-                                    .desired_width(text_rect.width()),
-                            )
-                        })
-                        .inner;
                     if !dialog.search_focused {
                         edit.request_focus();
                         dialog.search_focused = true;
                     }
+                    let icon_center = icon_area.center() - egui::vec2(2.0, 0.0);
                     if dialog.search.is_empty() {
-                        Icon::Search.paint(ui.painter(), icon_rect, true);
+                        Icon::Search.paint(
+                            ui.painter(),
+                            egui::Rect::from_center_size(icon_center, egui::vec2(15.0, 15.0)),
+                            true,
+                        );
                     } else if flyout_icon_button(
                         ui,
-                        egui::Rect::from_center_size(icon_rect.center(), egui::vec2(20.0, 20.0)),
+                        egui::Rect::from_center_size(icon_center, egui::vec2(22.0, 22.0)),
                         egui::Id::new("open_with_search_clear"),
                         Icon::Close,
                         "Clear search",
@@ -1940,7 +1896,7 @@ impl AppCore {
                     {
                         dialog.search.clear();
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
 
                     let query = dialog.search.trim().to_lowercase();
                     // Typing a search searches every installed app, not just the handful
@@ -1962,37 +1918,53 @@ impl AppCore {
                             .collect()
                     };
                     egui::ScrollArea::vertical()
-                        .max_height(280.0)
+                        .max_height(272.0)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             if list.is_empty() {
-                                ui.label(
-                                    egui::RichText::new("No registered application for this type.")
-                                        .color(colors::text_secondary()),
-                                );
+                                let message = if query.is_empty() {
+                                    "No registered application for this type."
+                                } else {
+                                    "No application matches your search."
+                                };
+                                ui.add_space(8.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(message)
+                                            .color(colors::text_secondary()),
+                                    );
+                                });
+                                ui.add_space(8.0);
                             }
                             for app in &list {
                                 let tex = open_with::icon_texture(ctx, app, &mut icon_budget);
-                                if row(ui, tex, &app.name).clicked() {
+                                if flyout_row(ui, RowIcon::App(tex), &app.name).clicked() {
                                     pick = Some(Pick::App(app.clone()));
                                 }
                             }
                         });
 
-                    ui.separator();
-                    if row(ui, None, "System default").clicked() {
+                    flyout_divider(ui);
+                    if flyout_row(ui, RowIcon::Glyph(Icon::ThisPc), "System default").clicked() {
                         pick = Some(Pick::Default);
                     }
                     if !dialog.show_all {
-                        if row(ui, None, "More apps…").clicked() {
+                        if flyout_row(ui, RowIcon::Glyph(Icon::ChevronDown), "More apps…")
+                            .clicked()
+                        {
                             dialog.show_all = true;
                         }
                     } else {
-                        ui.add_space(2.0);
-                        let edit = ui.add(
-                            egui::TextEdit::singleline(&mut dialog.custom)
-                                .hint_text("Or type a command, e.g. vlc, mpv --fs")
-                                .desired_width(f32::INFINITY),
+                        ui.add_space(4.0);
+                        let width = ui.available_width();
+                        let (edit, _) = dialogs::text_field(
+                            ui,
+                            egui::Id::new("open_with_command"),
+                            &mut dialog.custom,
+                            "Or type a command, e.g. vlc, mpv --fs",
+                            false,
+                            width,
+                            0.0,
                         );
                         let enter = edit.lost_focus()
                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -2000,20 +1972,22 @@ impl AppCore {
                             pick = Some(Pick::Custom);
                         }
                     }
-                    ui.separator();
+                    flyout_divider(ui);
                     ui.checkbox(
                         &mut dialog.remember,
                         format!("Always use this app for {kind_label}"),
                     )
                     .on_hover_text("Remember my choice: double-click and Open will use this app");
-                    if has_saved
-                        && ui
-                            .small_button("Clear remembered app")
+                    if has_saved {
+                        ui.add_space(4.0);
+                        if ui
+                            .button("Clear remembered app")
                             .on_hover_text("Go back to the system default for this type")
                             .clicked()
-                    {
-                        open_with::forget(&first);
-                        close = true;
+                        {
+                            open_with::forget(&first);
+                            close = true;
+                        }
                     }
                 })
             });
@@ -2116,33 +2090,17 @@ impl AppCore {
         };
         let mut pick: Option<SharePick> = None;
         let mut icon_budget: u32 = 6;
-        let frame = egui::Frame::NONE
-            .fill(colors::panel_bg())
-            .stroke(egui::Stroke::new(1.0, colors::field_border()))
-            .inner_margin(egui::Margin::same(6))
-            .shadow(egui::epaint::Shadow {
-                offset: [2, 4],
-                blur: 12,
-                spread: 0,
-                color: egui::Color32::from_black_alpha(if egui_explorer::theme::dark_mode() {
-                    130
-                } else {
-                    70
-                }),
-            });
+        let frame = dialogs::panel_frame().inner_margin(egui::Margin::same(12));
         let area = egui::Area::new(egui::Id::new("open_with_flyout"))
             .order(egui::Order::Foreground)
             .fixed_pos(dialog.anchor + egui::vec2(8.0, -4.0))
             .constrain(true)
             .show(ctx, |ui| {
                 frame.show(ui, |ui| {
-                    ui.set_width(280.0);
-                    ui.label(
-                        egui::RichText::new(format!("Share — {title}"))
-                            .small()
-                            .color(colors::text_secondary()),
-                    );
-                    ui.add_space(2.0);
+                    ui.set_width(320.0);
+                    dialogs::style_controls(ui);
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 2.0);
+                    flyout_header(ui, "Share", &title);
                     if !share.devices.is_empty() {
                         ui.label(
                             egui::RichText::new("Nearby devices")
@@ -2150,11 +2108,11 @@ impl AppCore {
                                 .color(colors::text_secondary()),
                         );
                         for (i, (_, name)) in share.devices.iter().enumerate() {
-                            if flyout_row(ui, None, name).clicked() {
+                            if flyout_row(ui, RowIcon::App(None), name).clicked() {
                                 pick = Some(SharePick::Device(i));
                             }
                         }
-                        ui.separator();
+                        flyout_divider(ui);
                     }
                     egui::ScrollArea::vertical()
                         .max_height(300.0)
@@ -2167,13 +2125,13 @@ impl AppCore {
                                     }
                                     _ => None,
                                 };
-                                if flyout_row(ui, tex, &target.label()).clicked() {
+                                if flyout_row(ui, RowIcon::App(tex), &target.label()).clicked() {
                                     pick = Some(SharePick::Target(i));
                                 }
                             }
                         });
                     if share.devices.is_empty() && share.devices_rx.is_none() && share.targets.len() <= 2 {
-                        ui.separator();
+                        flyout_divider(ui);
                         ui.label(
                             egui::RichText::new(
                                 "No sharing apps found. Install KDE Connect, LocalSend or Warpinator to send files to other devices.",
@@ -2231,7 +2189,16 @@ impl AppCore {
         let outcome = dialogs::show(ctx, id, title, 460.0, |ui| {
             dialogs::body(ui, |ui| {
                 ui.label("Destination folder:");
-                ui.add(egui::TextEdit::singleline(&mut dialog.text).desired_width(f32::INFINITY));
+                let width = ui.available_width();
+                dialogs::text_field(
+                    ui,
+                    egui::Id::new("dest_folder"),
+                    &mut dialog.text,
+                    "Folder path",
+                    false,
+                    width,
+                    0.0,
+                );
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Current folder").clicked() {
                         dialog.text = here.display().to_string();
@@ -2540,11 +2507,15 @@ impl AppCore {
                                     .color(egui::Color32::from_rgb(200, 40, 40)),
                             );
                         }
-                        let edit = ui.add(
-                            egui::TextEdit::singleline(password)
-                                .password(true)
-                                .hint_text("Password")
-                                .desired_width(f32::INFINITY),
+                        let width = ui.available_width();
+                        let (edit, _) = dialogs::text_field(
+                            ui,
+                            egui::Id::new("extract_password_field"),
+                            password,
+                            "Password",
+                            true,
+                            width,
+                            0.0,
                         );
                         // Keep the caret in the field so typing (and Enter) always lands here.
                         edit.request_focus();
@@ -3761,6 +3732,19 @@ impl AppCore {
                     if !open_with::run_executable(path, terminal) {
                         self.status = format!("Couldn't run '{}'.", path.display());
                     }
+                }
+            }
+            Command::OpenFileLocation => {
+                let Some(target) = targets.first().cloned() else {
+                    return;
+                };
+                let Some(parent) = target.parent().map(Path::to_path_buf) else {
+                    return;
+                };
+                self.navigate(parent.clone());
+                // `navigate` leaves the view alone (and says why) if the folder is gone.
+                if self.state.location == parent {
+                    select_and_reveal(&mut self.state, target);
                 }
             }
             Command::OpenWith => {

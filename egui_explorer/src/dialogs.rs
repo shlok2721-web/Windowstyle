@@ -5,22 +5,33 @@
 //! sits behind them blocking the rest of the window, clicking that backdrop (or pressing
 //! Escape) dismisses the dialog, and pressing Enter triggers its primary action.
 
+use std::sync::Arc;
+
 use egui::epaint::StrokeKind;
+use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align, Align2, Color32, Context, CornerRadius, Frame, Id, Key, Label, Layout, Margin, Modal,
-    Rect, Response, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
+    Align, Align2, Color32, Context, CornerRadius, FontId, Frame, Galley, Id, Key, Label, Layout,
+    Margin, Modal, Rect, Response, RichText, Sense, Stroke, TextEdit, TextStyle, Ui, UiBuilder,
+    pos2, vec2,
 };
 
 use crate::icons::Icon;
 use crate::theme::{self, colors};
 
-const TITLE_H: f32 = 30.0;
+const TITLE_H: f32 = 38.0;
 const CLOSE_W: f32 = 44.0;
-const FOOTER_H: f32 = 46.0;
-const BODY_MARGIN_X: i8 = 16;
-const BODY_MARGIN_Y: i8 = 12;
-const BUTTON_MIN_W: f32 = 84.0;
-const BUTTON_H: f32 = 26.0;
+const FOOTER_H: f32 = 56.0;
+const BODY_MARGIN_X: i8 = 20;
+const BODY_MARGIN_Y: i8 = 14;
+const BUTTON_MIN_W: f32 = 88.0;
+const BUTTON_H: f32 = 30.0;
+
+/// Corner radius of dialogs and flyouts.
+pub const PANEL_RADIUS: u8 = 8;
+/// Corner radius of the controls inside them.
+pub const CONTROL_RADIUS: u8 = 5;
+/// Height of a [`text_field`].
+pub const FIELD_H: f32 = 30.0;
 
 /// Width of the label column in [`kv_row`].
 pub const LABEL_W: f32 = 104.0;
@@ -50,15 +61,7 @@ pub fn show(
     width: f32,
     content: impl FnOnce(&mut Ui),
 ) -> DialogOutcome {
-    let frame = Frame::NONE
-        .fill(colors::panel_bg())
-        .stroke(Stroke::new(1.0, colors::field_border()))
-        .shadow(egui::epaint::Shadow {
-            offset: [3, 5],
-            blur: 14,
-            spread: 0,
-            color: Color32::from_black_alpha(if theme::dark_mode() { 130 } else { 70 }),
-        });
+    let frame = panel_frame();
     // Read this before `show`, which is where the dialog (and anything it contains, such as a
     // text field) consumes this frame's input.
     let enter_pressed = ctx.input(|i| i.key_pressed(Key::Enter));
@@ -116,6 +119,93 @@ pub fn show(
     }
 }
 
+/// The rounded, shadowed surface shared by dialogs and flyouts.
+pub fn panel_frame() -> Frame {
+    Frame::NONE
+        .fill(colors::panel_bg())
+        .stroke(Stroke::new(1.0, colors::field_border()))
+        .corner_radius(CornerRadius::same(PANEL_RADIUS))
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 6],
+            blur: 24,
+            spread: 0,
+            color: Color32::from_black_alpha(if theme::dark_mode() { 150 } else { 60 }),
+        })
+}
+
+/// Give check boxes, radio buttons and plain buttons inside a dialog or flyout a visible,
+/// rounded outline. Without it they all but vanish into the dark background.
+pub fn style_controls(ui: &mut Ui) {
+    let outline = if theme::dark_mode() {
+        Color32::from_gray(84)
+    } else {
+        colors::field_border()
+    };
+    let radius = CornerRadius::same(CONTROL_RADIUS - 1);
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.bg_stroke = Stroke::new(1.0, outline);
+    widgets.inactive.corner_radius = radius;
+    widgets.hovered.corner_radius = radius;
+    widgets.active.corner_radius = radius;
+    let spacing = ui.spacing_mut();
+    spacing.button_padding = vec2(10.0, 4.0);
+    spacing.interact_size.y = 24.0;
+    spacing.icon_width = 16.0;
+    spacing.icon_spacing = 8.0;
+}
+
+/// One line of text cut off with an ellipsis once it is wider than `max_w`.
+pub fn elided(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = TextWrapping::truncate_at_width(max_w.max(8.0));
+    ui.painter().layout_job(job)
+}
+
+/// A bordered single-line text field with its text centred vertically.
+///
+/// `trailing` reserves room at the right end (for a search glass or clear button); the
+/// reserved rectangle is returned alongside the response of the text edit.
+pub fn text_field(
+    ui: &mut Ui,
+    id: Id,
+    text: &mut String,
+    hint: &'static str,
+    password: bool,
+    width: f32,
+    trailing: f32,
+) -> (Response, Rect) {
+    let (rect, area) = ui.allocate_exact_size(vec2(width, FIELD_H), Sense::hover());
+    let focused = ui.memory(|m| m.has_focus(id));
+    let border = if focused {
+        colors::accent()
+    } else if area.hovered() {
+        colors::field_hover_border()
+    } else {
+        colors::field_border()
+    };
+    let radius = CornerRadius::same(CONTROL_RADIUS);
+    ui.painter().rect_filled(rect, radius, colors::field_bg());
+    ui.painter()
+        .rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
+
+    let edit_rect = Rect::from_min_max(rect.min, pos2(rect.right() - trailing, rect.bottom()));
+    // The frame replaces the theme's margin, so the padding has to be part of the frame.
+    let row_h = ui.text_style_height(&TextStyle::Body);
+    let pad_y = ((FIELD_H - row_h) / 2.0).floor().max(0.0) as i8;
+    // A child `Ui`: the space is already allocated above.
+    let mut child = ui.new_child(UiBuilder::new().max_rect(edit_rect));
+    let response = child.add(
+        TextEdit::singleline(text)
+            .id(id)
+            .password(password)
+            .hint_text(RichText::new(hint).color(colors::text_disabled()))
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(9, pad_y)))
+            .desired_width(edit_rect.width()),
+    );
+    let trailing_rect = Rect::from_min_max(pos2(edit_rect.right(), rect.top()), rect.max);
+    (response, trailing_rect)
+}
+
 /// `true` while any modal dialog is on screen. The file list and the global shortcuts must not
 /// react to the keyboard then: otherwise Enter would open the selected folder (and Delete,
 /// Backspace, ... would run) *behind* the dialog instead of reaching its buttons.
@@ -151,14 +241,22 @@ pub fn session_id(ctx: &Context, name: &'static str, active: bool) -> Id {
 fn title_bar(ui: &mut Ui, title: &str) -> bool {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, TITLE_H), Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::ZERO, colors::panel_bg());
-    painter.text(
-        pos2(rect.left() + 12.0, rect.center().y),
-        Align2::LEFT_CENTER,
+    let title = elided(
+        ui,
         title,
-        theme::font(),
+        FontId::proportional(15.0),
         colors::text(),
+        w - CLOSE_W - 28.0,
+    );
+    let painter = ui.painter();
+    painter.galley(
+        pos2(rect.left() + 20.0, rect.center().y - title.size().y / 2.0),
+        title,
+        colors::text(),
+    );
+    painter.line_segment(
+        [rect.left_bottom(), rect.right_bottom()],
+        Stroke::new(1.0, colors::separator()),
     );
 
     let btn = Rect::from_min_size(
@@ -171,7 +269,11 @@ fn title_bar(ui: &mut Ui, title: &str) -> bool {
     let glyph = if resp.hovered() || down {
         painter.rect_filled(
             btn,
-            CornerRadius::ZERO,
+            // Follow the rounded corner of the dialog.
+            CornerRadius {
+                ne: PANEL_RADIUS - 1,
+                ..CornerRadius::ZERO
+            },
             if down {
                 colors::close_pressed()
             } else {
@@ -197,7 +299,8 @@ pub fn body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .show(ui, |ui| {
             let w = ui.available_width();
             ui.set_min_width(w);
-            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            style_controls(ui);
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             add(ui)
         })
         .inner
@@ -208,7 +311,15 @@ pub fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, FOOTER_H), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::ZERO, colors::ribbon_bg());
+    painter.rect_filled(
+        rect,
+        CornerRadius {
+            sw: PANEL_RADIUS - 1,
+            se: PANEL_RADIUS - 1,
+            ..CornerRadius::ZERO
+        },
+        colors::ribbon_bg(),
+    );
     painter.line_segment(
         [rect.left_top(), rect.right_top()],
         Stroke::new(1.0, colors::ribbon_border()),
@@ -217,14 +328,14 @@ pub fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     // not allocate anything again.
     let mut row = ui.new_child(
         UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(12.0, 0.0)))
+            .max_rect(rect.shrink2(vec2(16.0, 0.0)))
             .layout(Layout::right_to_left(Align::Center)),
     );
     row.spacing_mut().item_spacing.x = 8.0;
     add(&mut row);
 }
 
-/// A dialog push button. `primary` draws the accent border of a default button.
+/// A dialog push button. `primary` fills the default button with the accent colour.
 pub fn button(ui: &mut Ui, label: &str, primary: bool) -> Response {
     // Wide enough for the label ("Keep both (rename)"), never narrower than the standard size.
     let text_w = ui
@@ -232,7 +343,7 @@ pub fn button(ui: &mut Ui, label: &str, primary: bool) -> Response {
         .layout_no_wrap(label.to_owned(), theme::font(), Color32::PLACEHOLDER)
         .size()
         .x;
-    let size = vec2((text_w + 28.0).max(BUTTON_MIN_W), BUTTON_H);
+    let size = vec2((text_w + 32.0).max(BUTTON_MIN_W), BUTTON_H);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let down = resp.is_pointer_button_down_on();
     let focused = resp.has_focus();
@@ -252,7 +363,17 @@ pub fn button(ui: &mut Ui, label: &str, primary: bool) -> Response {
         cur.push(resp.id);
         focused_now.is_some_and(|f| f != resp.id && (prev.contains(&f) || cur.contains(&f)))
     });
-    let (fill, border, width) = if down {
+    let highlighted = primary && !other_has_focus;
+    let (fill, border, width) = if highlighted {
+        let fill = if down {
+            Color32::from_rgb(0, 88, 160)
+        } else if resp.hovered() {
+            Color32::from_rgb(22, 128, 216)
+        } else {
+            Color32::from_rgb(0, 108, 196)
+        };
+        (fill, colors::accent(), 1.0)
+    } else if down {
         (
             colors::btn_pressed_fill(),
             colors::btn_pressed_border(),
@@ -260,7 +381,7 @@ pub fn button(ui: &mut Ui, label: &str, primary: bool) -> Response {
         )
     } else if resp.hovered() {
         (colors::btn_hover_fill(), colors::btn_hover_border(), 1.0)
-    } else if focused || (primary && !other_has_focus) {
+    } else if focused {
         (ui.visuals().widgets.inactive.bg_fill, colors::accent(), 2.0)
     } else {
         (
@@ -269,20 +390,20 @@ pub fn button(ui: &mut Ui, label: &str, primary: bool) -> Response {
             1.0,
         )
     };
+    let radius = CornerRadius::same(CONTROL_RADIUS);
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::ZERO, fill);
-    painter.rect_stroke(
-        rect,
-        CornerRadius::ZERO,
-        Stroke::new(width, border),
-        StrokeKind::Inside,
-    );
+    painter.rect_filled(rect, radius, fill);
+    painter.rect_stroke(rect, radius, Stroke::new(width, border), StrokeKind::Inside);
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
         theme::font(),
-        colors::text(),
+        if highlighted {
+            Color32::WHITE
+        } else {
+            colors::text()
+        },
     );
     if primary {
         // Give the default button keyboard focus on the dialog's first frame, so Left/Right/Tab
@@ -338,11 +459,12 @@ pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::NONE
         .fill(colors::ribbon_bg())
         .stroke(Stroke::new(1.0, colors::ribbon_border()))
-        .inner_margin(Margin::symmetric(12, 8))
+        .corner_radius(CornerRadius::same(CONTROL_RADIUS))
+        .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
             let w = ui.available_width();
             ui.set_min_width(w);
-            ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             add(ui)
         })
         .inner

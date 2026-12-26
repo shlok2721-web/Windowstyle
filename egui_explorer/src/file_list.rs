@@ -1425,6 +1425,7 @@ fn item_menu(
     let mut v = vec![
         M::item("Open", C::Open).icon(I::Open),
         M::item("Open with...", C::OpenWith),
+        M::item("Go to directory", C::OpenFileLocation).icon(I::FolderOpen),
         M::Sep,
         M::item("Pin to Quick access", C::PinToQuickAccess).icon(I::Pin),
         M::item("Compress to tar.xz", C::Compress).icon(I::Compress),
